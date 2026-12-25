@@ -593,15 +593,25 @@
               </div>
             )}
 
-            {tab === "Admin" && (
+            {tab === "Admin" || tab === "Members" ? (
               <div className="space-y-3 text-xs">
                 <div className="bg-white rounded-xl p-4 border shadow-sm space-y-2">
                   <div className="flex justify-between items-center">
-                    <h2 className="font-bold text-sm">Admin Control ({state.role})</h2>
+                    <h2 className="font-bold text-sm">Members &amp; Admin ({state.role}) — {subTab}</h2>
                     <button onClick={() => setState((p) => ({ ...p, isLoggedIn: false }))} className="px-2.5 py-1 rounded bg-rose-600 text-white font-bold">Logout</button>
                   </div>
-                  {state.role === "Admin" && (
-                    <>
+                  {state.role === "Admin" && subTab === "Endpoints" && (
+                    <div className="space-y-2">
+                      <label className="block font-semibold text-slate-600">Google Spreadsheet URL</label>
+                      <input value={state.sheetUrl} onChange={(e) => setState((p) => ({ ...p, sheetUrl: e.target.value }))} className="w-full px-2.5 py-1.5 border rounded font-mono text-[10px]" />
+                      <label className="block font-semibold text-slate-600">Google Drive Folder URL</label>
+                      <input value={state.driveFolderUrl} onChange={(e) => setState((p) => ({ ...p, driveFolderUrl: e.target.value }))} className="w-full px-2.5 py-1.5 border rounded font-mono text-[10px]" />
+                      <label className="block font-semibold text-slate-600">Apps Script URL</label>
+                      <input value={state.appsScriptUrl} onChange={(e) => setState((p) => ({ ...p, appsScriptUrl: e.target.value }))} className="w-full px-2.5 py-1.5 border rounded font-mono text-[10px]" />
+                    </div>
+                  )}
+                  {state.role === "Admin" && subTab === "Vault & Watermark" && (
+                    <div className="space-y-2">
                       <label className="block font-semibold text-slate-600">Vault Key</label>
                       <div className="flex gap-1.5">
                         <input type={showVaultKey ? "text" : "password"} value={vaultKey} onChange={(e) => setVaultKey(e.target.value)} className="flex-1 px-2.5 py-1.5 border rounded font-mono" />
@@ -609,35 +619,92 @@
                       </div>
                       <label className="block font-semibold text-slate-600 mt-2">Watermark Text</label>
                       <input value={state.watermark?.text || ""} onChange={(e) => setState((p) => ({ ...p, watermark: { ...p.watermark, text: e.target.value } }))} className="w-full px-2.5 py-1.5 border rounded" />
-                      <label className="block font-semibold text-slate-600 mt-2">Apps Script URL</label>
-                      <input value={state.appsScriptUrl} onChange={(e) => setState((p) => ({ ...p, appsScriptUrl: e.target.value }))} className="w-full px-2.5 py-1.5 border rounded font-mono text-[10px]" />
-                    </>
+                    </div>
                   )}
                 </div>
 
-                <div className="bg-white rounded-xl p-4 border shadow-sm space-y-2">
-                  <h3 className="font-bold">Pending Approvals ({(state.pendingLCs || []).length})</h3>
-                  {(state.pendingLCs || []).map((p) => (
-                    <div key={p.id} className="p-2 bg-slate-50 rounded border flex justify-between items-center">
-                      <span className="font-mono">{p.lcNumber}</span>
-                      {state.role === "Admin" && (
-                        <div className="flex gap-1">
-                          <button onClick={() => { setState((s) => ({ ...s, lcs: [p, ...s.lcs], pendingLCs: s.pendingLCs.filter((x) => x.id !== p.id) })); logActivity("APPROVED", p.lcNumber, "Approved pending LC"); }} className="px-2 py-1 rounded bg-emerald-600 text-white font-bold">Approve</button>
-                          <button onClick={() => setState((s) => ({ ...s, pendingLCs: s.pendingLCs.filter((x) => x.id !== p.id) }))} className="px-2 py-1 rounded bg-rose-600 text-white font-bold">Reject</button>
+                {subTab === "Approvals & Users" && (
+                  <div className="bg-white rounded-xl p-4 border shadow-sm space-y-2">
+                    <h3 className="font-bold">Pending Approvals ({(state.pendingLCs || []).length})</h3>
+                    {(state.pendingLCs || []).length === 0 ? (
+                      <div className="text-slate-400">No pending submissions.</div>
+                    ) : (
+                      (state.pendingLCs || []).map((p) => (
+                        <div key={p.id} className="p-2 bg-slate-50 rounded border flex justify-between items-center">
+                          <span className="font-mono">{p.lcNumber}</span>
+                          {state.role === "Admin" && (
+                            <div className="flex gap-1">
+                              <button onClick={() => requestPasswordGate(`Approve ${p.lcNumber}`, () => { setState((s) => ({ ...s, lcs: [p, ...s.lcs], pendingLCs: s.pendingLCs.filter((x) => x.id !== p.id) })); logActivity("APPROVED", p.lcNumber, "Approved pending LC"); })} className="px-2 py-1 rounded bg-emerald-600 text-white font-bold">Approve</button>
+                              <button onClick={() => requestPasswordGate(`Reject ${p.lcNumber}`, () => setState((s) => ({ ...s, pendingLCs: s.pendingLCs.filter((x) => x.id !== p.id) })))} className="px-2 py-1 rounded bg-rose-600 text-white font-bold">Reject</button>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                      ))
+                    )}
+                  </div>
+                )}
 
-                <div className="bg-white rounded-xl p-4 border shadow-sm space-y-1.5">
-                  <h3 className="font-bold">Activity &amp; Audit History ({(state.activityHistory || []).length})</h3>
-                  {(state.activityHistory || []).slice(0, 10).map((a) => (
-                    <div key={a.id} className="text-[11px] border-b pb-1">
-                      <b>{a.action}</b> • {a.user} • <span className="font-mono">{a.lcNo}</span>
-                    </div>
-                  ))}
-                </div>
+                {subTab === "Audit Log" && (
+                  <div className="bg-white rounded-xl p-4 border shadow-sm space-y-1.5">
+                    <h3 className="font-bold">Activity &amp; Audit History ({(state.activityHistory || []).length})</h3>
+                    {(state.activityHistory || []).length === 0 ? (
+                      <div className="text-slate-400">No activity recorded yet.</div>
+                    ) : (
+                      (state.activityHistory || []).slice(0, 30).map((a) => (
+                        <div key={a.id} className="text-[11px] border-b pb-1">
+                          <b>{a.action}</b> • {a.user} • <span className="font-mono">{a.lcNo}</span> • <span className="text-slate-500">{a.summary}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {tab === "Ledger" && (
+              <div className="bg-white rounded-xl p-4 border shadow-sm space-y-3 text-xs">
+                <h2 className="font-bold text-sm">Ledger — {subTab}</h2>
+                {subTab === "Filters" && (
+                  <select value={ledgerFilter} onChange={(e) => setLedgerFilter(e.target.value)} className="w-full px-3 py-2 border rounded-lg bg-slate-50 font-semibold">
+                    <option value="All">All Parties</option>
+                    <option value="Inhouse">Inhouse</option>
+                    <option value="Outhouse">Outhouse</option>
+                    <option value="Custom">Custom</option>
+                  </select>
+                )}
+                {subTab === "Print/Export" && (
+                  <div className="flex gap-2">
+                    <button onClick={() => triggerPrint("portrait")} className="flex-1 py-2 rounded-lg bg-slate-800 text-white font-bold">Print Portrait</button>
+                    <button onClick={() => triggerPrint("landscape")} className="flex-1 py-2 rounded-lg bg-slate-900 text-white font-bold">Print Landscape</button>
+                    <button onClick={exportExcel} className="flex-1 py-2 rounded-lg bg-emerald-600 text-white font-bold">Excel</button>
+                  </div>
+                )}
+                {subTab === "Ledger Table" && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-[11px]">
+                      <thead className="bg-slate-100">
+                        <tr><th className="p-1.5 border text-left">LC / Party</th><th className="p-1.5 border text-right">Debit</th><th className="p-1.5 border text-right">Credit</th></tr>
+                      </thead>
+                      <tbody>
+                        {(state.ledger || []).length === 0 ? (
+                          <tr><td colSpan={3} className="p-3 text-center text-slate-400">No ledger rows yet.</td></tr>
+                        ) : (
+                          (state.ledger || []).map((r) => (
+                            <tr key={r.id}><td className="p-1.5 border">{r.lcNo || r.party}</td><td className="p-1.5 border text-right font-mono">৳{fmtBDT(r.debit)}</td><td className="p-1.5 border text-right font-mono">৳{fmtBDT(r.credit)}</td></tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === "Reminders" && (
+              <div className="bg-white rounded-xl p-4 border shadow-sm space-y-2 text-xs">
+                <h2 className="font-bold text-sm">Reminders</h2>
+                <div className="text-slate-500">All upcoming LC follow-ups and pending approvals will appear here.</div>
+                <div className="p-2 bg-slate-50 rounded border">Pending Approvals: <b>{(state.pendingLCs || []).length}</b></div>
               </div>
             )}
           </main>
