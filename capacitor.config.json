@@ -1,0 +1,9 @@
+{
+  "appId": "com.lctraker.mobile",
+  "appName": "LC Traker",
+  "webDir": ".",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}

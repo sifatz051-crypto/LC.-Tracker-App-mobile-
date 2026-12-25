@@ -1,0 +1,11 @@
+{
+  "name": "lc-traker-mobile",
+  "version": "1.0.0",
+  "description": "Installable PWA + Capacitor wrapper for LC Traker Mobile",
+  "scripts": {
+    "serve": "npx --yes serve -l 4173 .",
+    "test": "node tests/mobile-smoke.test.js",
+    "cap:init": "npx cap sync android",
+    "cap:android": "npx cap open android"
+  }
+}
