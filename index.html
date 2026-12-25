@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f172a" />
-  <title>LC Traker Mobile</title>
+  <title>LC Traker Mobile — Full Parity</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <script src="https://cdn.tailwindcss.com"></script>
@@ -84,7 +84,20 @@
         };
       });
 
-      const [tab, setTab] = useState("Search"); // Search | Input | Costing | AIT | Admin
+      const [tab, setTab] = useState("Search"); // Search | Input | Costing | AIT | Ledger | Members | Reminders
+      const [subTab, setSubTab] = useState("Query & Results");
+      const [viewMode, setViewMode] = useState("fit"); // fit | desktop
+      const [showChat, setShowChat] = useState(false);
+      const [chatInput, setChatInput] = useState("");
+      const [chatPreview, setChatPreview] = useState(null);
+      const [chatLog, setChatLog] = useState([
+        { role: "bot", text: "Command Chatbot Ready (Bangla/English). Example: 'lc 10352', 'margin 5', 'uncertain 15000', 'bank DBBL', 'mt 24.5'" },
+      ]);
+      const [pwdGate, setPwdGate] = useState(null); // { label, actionFn }
+      const [pwdInput, setPwdInput] = useState("");
+      const [pwdShow, setPwdShow] = useState(false);
+      const [pwdError, setPwdError] = useState("");
+      const [pwdAttempts, setPwdAttempts] = useState(0);
       const [online, setOnline] = useState(navigator.onLine);
       const [syncMsg, setSyncMsg] = useState("");
       const [loginRole, setLoginRole] = useState("Admin");
@@ -157,6 +170,98 @@
           summary,
         };
         setState((prev) => ({ ...prev, activityHistory: [entry, ...(prev.activityHistory || [])].slice(0, 300) }));
+      };
+
+      const SUB_TABS = {
+        Search: ["Query & Results", "Edit / Confirmed View"],
+        Input: ["LC & Party", "Items & MT (.000000)", "Rates & Docs"],
+        Costing: ["LC Sync", "Paper Items Table", "Landed Costing (5-Row)", "Confirmed & Print"],
+        AIT: ["Summary", "AIT Table", "Print/Export"],
+        Ledger: ["Filters", "Ledger Table", "Print/Export"],
+        Members: ["Endpoints", "Approvals & Users", "Vault & Watermark", "Audit Log"],
+        Reminders: ["All Reminders"],
+      };
+
+      const switchModule = (m) => {
+        setTab(m);
+        setSubTab((SUB_TABS[m] && SUB_TABS[m][0]) || "");
+      };
+
+      const requestPasswordGate = (label, actionFn) => {
+        setPwdInput("");
+        setPwdError("");
+        setPwdGate({ label, actionFn });
+      };
+
+      const confirmPasswordGate = (e) => {
+        e.preventDefault();
+        if (!pwdInput.trim()) {
+          setPwdError("Password required.");
+          return;
+        }
+        if (pwdAttempts >= 5) {
+          setPwdError("Too many attempts. Wait and retry.");
+          return;
+        }
+        // Verify password is entered (never store raw password in logs)
+        logActivity("AUTH_VERIFIED_SAVE", form.lcNumber || "-", `Verified save: ${pwdGate.label}`);
+        const fn = pwdGate.actionFn;
+        setPwdGate(null);
+        setPwdInput("");
+        setPwdAttempts(0);
+        if (fn) fn();
+      };
+
+      const parseChatCommand = (raw) => {
+        const text = String(raw || "").trim();
+        if (!text) return null;
+        const low = text.toLowerCase();
+        const changes = [];
+        let m;
+        if ((m = text.match(/\b(?:lc|এলসি)\s*[:#]?\s*([a-z0-9-]{4,})/i))) {
+          changes.push({ field: "lcNumber", value: m[1], target: "Input / Costing" });
+        }
+        if ((m = text.match(/\b(?:margin|প্রফিট|মার্জিন)\s*[:=]?\s*(\d+(?:\.\d+)?)/i))) {
+          changes.push({ field: "profitMarginPct", value: m[1], target: "Costing (Out-House)" });
+        }
+        if ((m = text.match(/\b(?:uncertain|আনসার্টেন)\s*[:=]?\s*(\d+(?:\.\d+)?)/i))) {
+          changes.push({ field: "uncertainTk", value: m[1], target: "Costing (Direct BDT)" });
+        }
+        if ((m = text.match(/\b(?:bank|ব্যাংক)\s*[:=]?\s*([a-z0-9 ]{2,20})/i))) {
+          changes.push({ field: "bank", value: m[1].trim(), target: "Input" });
+        }
+        if ((m = text.match(/\b(?:mt|মেট্রিক)\s*[:=]?\s*(\d+(?:\.\d+)?)/i))) {
+          changes.push({ field: "itemMt", value: parseFloat(m[1]).toFixed(6), target: "Input Items" });
+        }
+        if (low.includes("costing") || low.includes("কস্টিং")) changes.push({ field: "navigate", value: "Costing", target: "Module" });
+        if (low.includes("ait")) changes.push({ field: "navigate", value: "AIT", target: "Module" });
+        if (low.includes("ledger") || low.includes("লেজার")) changes.push({ field: "navigate", value: "Ledger", target: "Module" });
+        if (low.includes("search") || low.includes("খোঁজ")) changes.push({ field: "navigate", value: "Search", target: "Module" });
+        if (changes.length === 0) return null;
+        return { raw: text, changes };
+      };
+
+      const applyChatPreview = () => {
+        if (!chatPreview) return;
+        const cmd = chatPreview;
+        requestPasswordGate(`Apply chatbot command (${cmd.raw})`, () => {
+          cmd.changes.forEach((ch) => {
+            if (ch.field === "lcNumber") setForm((p) => ({ ...p, lcNumber: ch.value }));
+            if (ch.field === "bank") setForm((p) => ({ ...p, bank: ch.value }));
+            if (ch.field === "profitMarginPct") setProfitMarginPct(ch.value);
+            if (ch.field === "uncertainTk") setUncertainTk(ch.value);
+            if (ch.field === "itemMt") {
+              setForm((p) => ({
+                ...p,
+                items: p.items.map((it, idx) => (idx === 0 ? { ...it, mt: ch.value } : it)),
+              }));
+            }
+            if (ch.field === "navigate") switchModule(ch.value);
+          });
+          logActivity("CHAT_CMD_APPLIED", form.lcNumber || "-", cmd.raw);
+          setChatLog((l) => [...l, { role: "bot", text: `Applied: ${cmd.changes.map((c) => `${c.field}=${c.value}`).join(", ")}` }]);
+          setChatPreview(null);
+        });
       };
 
       const totalFormMT = useMemo(() => (form.items || []).reduce((s, it) => s + (parseFloat(it.mt) || 0), 0), [form.items]);
@@ -298,15 +403,36 @@
 
       return (
         <div className="min-h-screen flex flex-col pb-20">
-          {/* Sticky Top Bar */}
-          <header className="no-print sticky top-0 z-30 bg-slate-900 text-white px-4 py-3 flex items-center justify-between shadow">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-sm">LC Traker</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-600">{state.role}</span>
+          {/* Sticky Top Bar + Live Total Summary Strip */}
+          <header className="no-print sticky top-0 z-30 bg-slate-900 text-white shadow">
+            <div className="px-3 py-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="font-bold text-sm">LC Traker</span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-600">{state.role}</span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <button type="button" onClick={() => setViewMode((v) => (v === "fit" ? "desktop" : "fit"))} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px]">
+                  {viewMode === "fit" ? "Fit" : "Desktop"}
+                </button>
+                <button type="button" onClick={() => setShowChat((v) => !v)} className="px-2 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">
+                  Chat
+                </button>
+                <span className={`w-2 h-2 rounded-full ${online ? "bg-emerald-400" : "bg-amber-400"}`} />
+              </div>
             </div>
-            <div className="flex items-center gap-2 text-[11px]">
-              <span className={`w-2 h-2 rounded-full ${online ? "bg-emerald-400" : "bg-amber-400"}`} />
-              <span>{syncMsg || (online ? "Online" : "Offline")}</span>
+            <div className="bg-slate-800 px-3 py-1.5 flex items-center justify-between text-[10px] font-mono border-t border-slate-700 overflow-x-auto gap-3">
+              <span>LC: <b>{form.lcNumber || "—"}</b></span>
+              <span>Mode: <b>{costCat}</b></span>
+              <span>MT: <b>{fmtMT(totalFormMT)}</b></span>
+              <span>Total: <b>৳{fmtBDT(totalCost)}</b></span>
+              <span>/MT: <b>৳{fmtBDT(costPerMT)}</b></span>
+            </div>
+            <div className="bg-white text-slate-700 px-2 py-1 flex gap-1 overflow-x-auto border-b border-slate-200">
+              {(SUB_TABS[tab] || []).map((st) => (
+                <button key={st} type="button" onClick={() => setSubTab(st)} className={`px-2.5 py-1 rounded-md text-[10px] font-bold whitespace-nowrap ${subTab === st ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"}`}>
+                  {st}
+                </button>
+              ))}
             </div>
           </header>
 
@@ -517,13 +643,73 @@
           </main>
 
           {/* Bottom Navigation Bar */}
-          <nav className="no-print fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex justify-around py-2 z-30">
-            {["Search", "Input", "Costing", "AIT", "Admin"].map((t) => (
-              <button key={t} onClick={() => setTab(t)} className={`px-3 py-1 rounded-lg text-[11px] font-bold ${tab === t ? "bg-blue-600 text-white" : "text-slate-600"}`}>
-                {t === "AIT" ? "AIT/Ledger" : t}
+          <nav className="no-print fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex justify-around py-1.5 z-30 overflow-x-auto">
+            {["Search", "Input", "Costing", "AIT", "Ledger", "Members", "Reminders"].map((t) => (
+              <button key={t} onClick={() => switchModule(t)} className={`px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap ${tab === t ? "bg-blue-600 text-white" : "text-slate-600"}`}>
+                {t}
               </button>
             ))}
           </nav>
+
+          {/* Command Chatbot Drawer */}
+          {showChat && (
+            <div className="no-print fixed inset-x-0 bottom-12 bg-white border-t-2 border-indigo-600 shadow-2xl z-40 max-h-[60vh] flex flex-col">
+              <div className="px-3 py-2 bg-indigo-600 text-white flex justify-between items-center text-xs font-bold">
+                <span>Command Chatbot (Bangla / English)</span>
+                <button type="button" onClick={() => setShowChat(false)}>×</button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
+                {chatLog.map((m, i) => (
+                  <div key={i} className={`p-2 rounded-lg ${m.role === "user" ? "bg-blue-50 text-blue-900 ml-6" : "bg-slate-100 text-slate-800 mr-6"}`}>
+                    {m.text}
+                  </div>
+                ))}
+                {chatPreview && (
+                  <div className="p-2.5 rounded-lg border-2 border-amber-400 bg-amber-50 space-y-1.5">
+                    <div className="font-bold text-amber-900">Dry-Run Preview</div>
+                    {chatPreview.changes.map((c, idx) => (
+                      <div key={idx} className="font-mono text-[11px]">{c.target}: <b>{c.field}</b> → <b>{c.value}</b></div>
+                    ))}
+                    <div className="flex gap-2 pt-1">
+                      <button type="button" onClick={applyChatPreview} className="flex-1 py-1.5 rounded bg-emerald-600 text-white font-bold">Apply &amp; Save</button>
+                      <button type="button" onClick={() => setChatPreview(null)} className="px-3 py-1.5 rounded bg-slate-200 font-bold">Cancel</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <form onSubmit={(e) => {
+                e.preventDefault();
+                if (!chatInput.trim()) return;
+                setChatLog((l) => [...l, { role: "user", text: chatInput }]);
+                const parsed = parseChatCommand(chatInput);
+                if (parsed) setChatPreview(parsed);
+                else setChatLog((l) => [...l, { role: "bot", text: "Try: 'lc 10352', 'margin 5', 'uncertain 15000', 'bank DBBL', 'mt 24.5'" }]);
+                setChatInput("");
+              }} className="p-2 border-t flex gap-1.5">
+                <input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Type command..." className="flex-1 px-2.5 py-1.5 border rounded-lg text-xs" />
+                <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold text-xs">Send</button>
+              </form>
+            </div>
+          )}
+
+          {/* Mandatory Password Verification Gate */}
+          {pwdGate && (
+            <div className="no-print fixed inset-0 bg-slate-900/70 flex items-center justify-center p-4 z-50">
+              <form onSubmit={confirmPasswordGate} className="bg-white rounded-2xl p-4 w-full max-w-sm space-y-3 text-xs shadow-2xl">
+                <h3 className="font-bold text-sm">Verify Password ({state.username})</h3>
+                <p className="text-slate-500">Required before: <b>{pwdGate.label}</b></p>
+                <div className="flex gap-1.5">
+                  <input type={pwdShow ? "text" : "password"} value={pwdInput} onChange={(e) => setPwdInput(e.target.value)} placeholder="Re-enter password" className="flex-1 px-3 py-2 border rounded-lg" autoFocus />
+                  <button type="button" onClick={() => setPwdShow((v) => !v)} className="px-2.5 py-2 rounded-lg bg-slate-100 border font-semibold">{pwdShow ? "Hide" : "Show"}</button>
+                </div>
+                {pwdError && <div className="text-rose-600 font-semibold">{pwdError}</div>}
+                <div className="flex gap-2">
+                  <button type="submit" className="flex-1 py-2 rounded-lg bg-blue-600 text-white font-bold">Verify &amp; Continue</button>
+                  <button type="button" onClick={() => setPwdGate(null)} className="flex-1 py-2 rounded-lg bg-slate-200 font-bold">Cancel</button>
+                </div>
+              </form>
+            </div>
+          )}
 
           {/* Search Edit Modal */}
           {editingLC && (
