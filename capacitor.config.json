@@ -4,6 +4,27 @@
   "webDir": ".",
   "bundledWebRuntime": false,
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "cleartext": false,
+    "allowNavigation": [
+      "script.google.com",
+      "script.googleusercontent.com",
+      "docs.google.com",
+      "drive.google.com",
+      "www.appsheet.com"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "allowFileAccess": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#ffffff",
+      "showSpinner": false
+    }
   }
 }

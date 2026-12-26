@@ -1,11 +1,12 @@
 {
-  "name": "LC Traker",
+  "name": "LC Traker — Mobile ERP",
   "short_name": "LC Traker",
-  "description": "Offline-first LC Costing, AIT, Ledger & Admin Control mobile app",
+  "description": "Offline-first LC Costing, AIT, Ledger & Approval ERP for Mobile and GitHub Pages",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#0f172a",
+  "orientation": "portrait-primary",
+  "background_color": "#ffffff",
   "theme_color": "#0f172a",
   "icons": [
     {

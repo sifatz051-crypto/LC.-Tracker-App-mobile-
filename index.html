@@ -2,641 +2,2049 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
-  <title>LC Traker Mobile — Full Parity</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="LC Traker" />
+  <title>LC Traker — Mobile ERP</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <style>
-    html, body { max-width: 100%; overflow-x: hidden; background: #f1f5f9; }
+    :root {
+      color-scheme: light;
+    }
+    html, body {
+      background-color: #ffffff;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: contain;
+    }
+    /* Subtle 3D light / soft geometric backdrop (print-safe) */
+    .erp-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 12% 8%, rgba(59, 130, 246, 0.08), transparent 36%),
+        radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.07), transparent 32%),
+        radial-gradient(circle at 50% 92%, rgba(99, 102, 241, 0.05), transparent 40%),
+        #ffffff;
+      overflow: hidden;
+    }
+    .erp-backdrop::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(15, 23, 42, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+      background-size: 36px 36px;
+      mask-image: radial-gradient(circle at 50% 35%, rgba(0,0,0,0.8), transparent 82%);
+    }
+    .erp-card {
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(226, 232, 240, 0.95);
+      box-shadow: 0 2px 10px -2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
+    }
+    .excel-grid th, .excel-grid td {
+      border: 1px solid #cbd5e1;
+    }
+    /* Remove any spinner buttons everywhere */
     input[type=number]::-webkit-inner-spin-button,
-    input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-    input[type=number] { -moz-appearance: textfield; }
+    input[type=number]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type=number] {
+      -moz-appearance: textfield;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .pb-safe {
+      padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    }
     @media print {
-      .no-print { display: none !important; }
-      body { background: #fff !important; }
+      .no-print, .erp-backdrop { display: none !important; }
+      body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+      main { display: block !important; overflow: visible !important; padding: 0 !important; max-width: 100% !important; }
       thead { display: table-header-group !important; }
+      tr { break-inside: avoid; page-break-inside: avoid; }
+      .print-page {
+        page-break-after: always;
+        break-after: page;
+        max-height: none !important;
+        overflow: visible !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      .print-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
     }
   </style>
-  <style id="mobile-print-page">@page { size: A4 portrait; margin: 10mm; }</style>
+  <style id="dynamic-print-page-style">@page { size: A4 landscape; margin: 10mm; }</style>
 </head>
-<body class="text-slate-900 antialiased">
-  <div id="root"></div>
+<body class="antialiased">
+  <div class="erp-backdrop no-print" aria-hidden="true">
+    <svg viewBox="0 0 1200 800" class="w-full h-full opacity-[0.045]" preserveAspectRatio="xMidYMid slice">
+      <polygon points="0,160 340,0 560,210 190,390" fill="#1d4ed8" />
+      <polygon points="820,40 1200,0 1200,320 940,260" fill="#0ea5e9" />
+      <circle cx="960" cy="640" r="190" fill="#334155" />
+    </svg>
+  </div>
+  <div id="root" class="relative z-10"></div>
 
   <script type="text/babel">
-    const { useState, useEffect, useMemo } = React;
+    const { useState, useEffect, useMemo, useRef, useCallback } = React;
 
-    const STORAGE_KEY = "lc_traker_mobile_v1";
-    const DEFAULTS = {
-      sheetUrl: "https://docs.google.com/spreadsheets/d/1yEwW2E7z8QIAfDc1paeypbmTz44vDTcNrGWjlhvxkbc/edit?gid=0#gid=0",
-      driveFolderUrl: "https://drive.google.com/drive/folders/15GrFxSI5vUqGuQR_rbhedgs_KGNAJsP3?ths=true",
-      appSheetDbUrl: "https://www.appsheet.com/dbs/database/IcafEjLLnt49YtRXy03qzd/table/EecaeD4BBB4LInz7FtUSL5",
-      appsScriptUrl: "https://script.google.com/macros/s/AKfycbzajJV8SjBzdE0V-NdmnMRIWkJfAyR6zE9IPc3IIO7ZRV7-WcQOf2DMVHYY9vCSchs0ug/exec",
+    const STORAGE_KEY = "lc_traker_v1_state";
+    const IDB_NAME = "lc_traker_offline_db";
+    const IDB_STORE = "sync_queue";
+    const DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1yEwW2E7z8QIAfDc1paeypbmTz44vDTcNrGWjlhvxkbc/edit?gid=0#gid=0";
+    const DEFAULT_DRIVE_URL = "https://drive.google.com/drive/folders/15GrFxSI5vUqGuQR_rbhedgs_KGNAJsP3?ths=true";
+    const DEFAULT_APPSHEET_URL = "https://www.appsheet.com/dbs/database/IcafEjLLnt49YtRXy03qzd/table/EecaeD4BBB4LInz7FtUSL5";
+    const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzajJV8SjBzdE0V-NdmnMRIWkJfAyR6zE9IPc3IIO7ZRV7-WcQOf2DMVHYY9vCSchs0ug/exec";
+
+    // IndexedDB offline queue helpers
+    const openQueueDB = () =>
+      new Promise((resolve, reject) => {
+        if (!window.indexedDB) {
+          reject(new Error("IndexedDB unavailable"));
+          return;
+        }
+        const req = window.indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE, { keyPath: "id" });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+
+    const idbAddQueueItem = async (item) => {
+      try {
+        const db = await openQueueDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).put(item);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) {
+        console.warn("IndexedDB enqueue failed:", e);
+      }
     };
 
-    const fmtMT = (v) => { const n = parseFloat(v); return isNaN(n) ? "0.000000" : n.toFixed(6); };
-    const fmtUSD = (v) => { const n = parseFloat(v); return isNaN(n) ? "0.000000" : n.toLocaleString("en-US", { minimumFractionDigits: 6, maximumFractionDigits: 6 }); };
-    const fmtBDT = (v) => { const n = parseFloat(v); return isNaN(n) ? "0.00" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
-    const getTaxYear = (dateStr) => {
-      const d = dateStr ? new Date(dateStr) : new Date();
+    const idbGetAllQueue = async () => {
+      try {
+        const db = await openQueueDB();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, "readonly");
+          const req = tx.objectStore(IDB_STORE).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      } catch {
+        return [];
+      }
+    };
+
+    const idbDeleteQueueItem = async (id) => {
+      try {
+        const db = await openQueueDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).delete(id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch {}
+    };
+
+    // Locked Costing Engine Formatters & Math (DO NOT ALTER)
+    const fmtMT = (val) => {
+      const n = parseFloat(val);
+      if (isNaN(n)) return "0.000000";
+      return n.toFixed(6);
+    };
+
+    const fmtUSD = (val) => {
+      const n = parseFloat(val);
+      if (isNaN(n)) return "0.000000";
+      return n.toLocaleString("en-US", {
+        minimumFractionDigits: 6,
+        maximumFractionDigits: 6,
+      });
+    };
+
+    const fmtNum = (val, dec = 2) => {
+      const n = parseFloat(val);
+      if (isNaN(n)) return (0).toFixed(dec);
+      return n.toLocaleString("en-US", {
+        minimumFractionDigits: dec,
+        maximumFractionDigits: dec,
+      });
+    };
+
+    const getTaxYearForDate = (dateStr) => {
+      if (!dateStr) return "2024-2025";
+      const d = new Date(dateStr);
       if (isNaN(d.getTime())) return "2024-2025";
       const y = d.getFullYear();
-      return d.getMonth() + 1 >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+      const m = d.getMonth() + 1;
+      if (m >= 7) return `${y}-${y + 1}`;
+      return `${y - 1}-${y}`;
     };
 
-    const matchLC = (lc, qRaw) => {
-      const q = String(qRaw || "").trim().toLowerCase();
-      if (!q) return true;
-      const lcNo = String(lc.lcNumber || "").toLowerCase();
+    const calcSizeFactor = (gsm, size, customW, customL, customUnit) => {
+      const g = parseFloat(gsm);
+      if (!g || g <= 0) return 0;
+      const s = String(size || "").toUpperCase().trim();
+      if (s === "CUSTOM") {
+        const w = parseFloat(customW);
+        const l = parseFloat(customL);
+        if (!w || !l || w <= 0 || l <= 0) return 0;
+        const base = 3100000 / g / w / l;
+        return customUnit === "REAM" ? base : base * 5;
+      }
+      let w = 23, l = 36;
+      if (s.includes("DC") || s === "20X30") { w = 20; l = 30; }
+      else if (s.includes("DD") || s === "23X36") { w = 23; l = 36; }
+      else if (s.includes("AC") || s === "22X28" || s.includes("COL.CARD") || s.includes("SOLID")) { w = 22; l = 28; }
+      else if (s === "25X37") { w = 25; l = 37; }
+      else if (s === "23X35") { w = 23; l = 35; }
+      else if (s === "20X30.5") { w = 20; l = 30.5; }
+      else if (s === "21X30.5") { w = 21; l = 30.5; }
+      else if (s === "28X44") { w = 28; l = 44; }
+      else if (s === "24X34") { w = 24; l = 34; }
+      else if (s === "23X34.5") { w = 23; l = 34.5; }
+      const base = 3100000 / g / w / l;
+      return g >= 80 && g <= 180 ? base : base * 5;
+    };
+
+    const setPrintOrientation = (orientation) => {
+      const styleEl = document.getElementById("dynamic-print-page-style");
+      if (styleEl) {
+        styleEl.textContent = `@page { size: A4 ${orientation === "portrait" ? "portrait" : "landscape"}; margin: 10mm; }`;
+      }
+    };
+
+    const triggerPrint = async (orientation = "landscape") => {
+      setPrintOrientation(orientation);
+      if (window.lcTrakerDesktop && window.lcTrakerDesktop.printPage) {
+        await window.lcTrakerDesktop.printPage({ landscape: orientation !== "portrait" });
+      } else {
+        window.print();
+      }
+    };
+
+    const downloadFallback = (blob, filename) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    };
+
+    const saveExportBytes = async (uint8Array, filename, mimeType, filterName, ext) => {
+      if (window.lcTrakerDesktop && window.lcTrakerDesktop.saveFile) {
+        let binary = "";
+        for (let i = 0; i < uint8Array.length; i++) binary += String.fromCharCode(uint8Array[i]);
+        await window.lcTrakerDesktop.saveFile({
+          defaultPath: filename,
+          filters: [{ name: filterName, extensions: [ext] }],
+          base64Data: btoa(binary),
+        });
+      } else {
+        downloadFallback(new Blob([uint8Array], { type: mimeType }), filename);
+      }
+    };
+
+    const buildWordDocHtml = (title, subtitle, headers, rows, footerRow) => {
+      const ths = headers.map((h) => `<th style="border:1px solid #334155;padding:6px;background:#e2e8f0;font-size:11px;text-align:left;">${h}</th>`).join("");
+      const trs = rows.map((r) => `<tr>${r.map((c) => `<td style="border:1px solid #94a3b8;padding:5px;font-size:10px;">${c}</td>`).join("")}</tr>`).join("");
+      const tfoot = footerRow ? `<tr>${footerRow.map((c) => `<td style="border:1px solid #334155;padding:6px;font-size:11px;font-weight:bold;background:#f1f5f9;">${c}</td>`).join("")}</tr>` : "";
+      return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>@page{size:A4 landscape;margin:12mm;}body{font-family:Arial,sans-serif;color:#0f172a;}table{border-collapse:collapse;width:100%;margin-top:10px;}thead{display:table-header-group;}</style></head><body><h2 style="margin:0 0 4px 0;">${title}</h2><p style="margin:0 0 10px 0;font-size:12px;color:#475569;">${subtitle}</p><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody>${tfoot ? `<tfoot>${tfoot}</tfoot>` : ""}</table></body></html>`;
+    };
+
+    const isRealDriveFileUrl = (url) => {
+      if (!url) return false;
+      const s = String(url).trim();
       return (
-        lcNo.includes(q) ||
-        (q.length >= 5 && lcNo.endsWith(q.slice(-5))) ||
-        String(lc.beNo || "").toLowerCase().includes(q) ||
-        String(lc.customerName || "").toLowerCase().includes(q) ||
-        String(lc.bank || "").toLowerCase().includes(q) ||
-        String(lc.piNumber || "").toLowerCase().includes(q) ||
-        String(lc.invoiceNumber || "").toLowerCase().includes(q)
+        /^https:\/\/drive\.google\.com\/file\/d\//i.test(s) ||
+        /^https:\/\/drive\.google\.com\/open\?id=/i.test(s) ||
+        /^https:\/\/drive\.google\.com\/uc\?/i.test(s)
       );
     };
+
+    const INITIAL_TEMPLATES = { items: [], parties: [] };
+
+    const SubTabs = ({ tabs, active, onChange }) => (
+      <div className="no-print flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => onChange(t.id)}
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap border transition ${
+              active === t.id
+                ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+    );
+
+    const PlainInput = ({ value, onChange, placeholder = "", className = "", inputMode = "text", readOnly = false, onBlur }) => (
+      <input
+        type="text"
+        inputMode={inputMode}
+        value={value}
+        onChange={onChange}
+        onBlur={onBlur}
+        readOnly={readOnly}
+        placeholder={placeholder}
+        className={`w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+          readOnly ? "bg-slate-100 text-slate-700 font-semibold" : "bg-white text-slate-900"
+        } ${className}`}
+      />
+    );
 
     function App() {
       const [state, setState] = useState(() => {
         try {
-          const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-          if (saved) return saved;
-        } catch (e) {}
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const p = JSON.parse(raw);
+            return {
+              isLoggedIn: p.isLoggedIn ?? false,
+              role: p.role || "Admin",
+              username: p.username || "sifatz051",
+              activeTab: p.activeTab || "Search",
+              templates: p.templates || INITIAL_TEMPLATES,
+              lcs: p.lcs || [],
+              ledger: p.ledger || [],
+              members: p.members || [],
+              pendingLCs: p.pendingLCs || [],
+              customReminders: p.customReminders || [],
+              activityHistory: p.activityHistory || [],
+              idleTimeoutMin: p.idleTimeoutMin || 10,
+              sheetUrl: p.sheetUrl && !p.sheetUrl.includes("1A2B3C4D5E6F7G8H9I0J") ? p.sheetUrl : DEFAULT_SHEET_URL,
+              driveFolderUrl: p.driveFolderUrl && !p.driveFolderUrl.includes("19xK_LC_Traker_PDF_Archive") ? p.driveFolderUrl : DEFAULT_DRIVE_URL,
+              appSheetDbUrl: p.appSheetDbUrl || DEFAULT_APPSHEET_URL,
+              appsScriptUrl: p.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL,
+              watermark: p.watermark || {
+                enabled: true,
+                text: "LC TRAKER • CONFIDENTIAL",
+                opacity: 0.08,
+                angle: -30,
+                fontSize: 42,
+                color: "#334155",
+              },
+            };
+          }
+        } catch {}
         return {
           isLoggedIn: false,
           role: "Admin",
           username: "sifatz051",
+          activeTab: "Search",
+          templates: INITIAL_TEMPLATES,
           lcs: [],
-          pendingLCs: [],
           ledger: [],
           members: [],
+          pendingLCs: [],
+          customReminders: [],
           activityHistory: [],
-          watermark: { enabled: true, text: "LC TRAKER • CONFIDENTIAL", opacity: 0.08, angle: -30 },
-          ...DEFAULTS,
+          idleTimeoutMin: 10,
+          sheetUrl: DEFAULT_SHEET_URL,
+          driveFolderUrl: DEFAULT_DRIVE_URL,
+          appSheetDbUrl: DEFAULT_APPSHEET_URL,
+          appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
+          watermark: {
+            enabled: true,
+            text: "LC TRAKER • CONFIDENTIAL",
+            opacity: 0.08,
+            angle: -30,
+            fontSize: 42,
+            color: "#334155",
+          },
         };
       });
 
-      const [tab, setTab] = useState("Search"); // Search | Input | Costing | AIT | Ledger | Members | Reminders
-      const [subTab, setSubTab] = useState("Query & Results");
-      const [viewMode, setViewMode] = useState("fit"); // fit | desktop
-      const [showChat, setShowChat] = useState(false);
-      const [chatInput, setChatInput] = useState("");
-      const [chatPreview, setChatPreview] = useState(null);
-      const [chatLog, setChatLog] = useState([
-        { role: "bot", text: "Command Chatbot Ready (Bangla/English). Example: 'lc 10352', 'margin 5', 'uncertain 15000', 'bank DBBL', 'mt 24.5'" },
-      ]);
-      const [pwdGate, setPwdGate] = useState(null); // { label, actionFn }
-      const [pwdInput, setPwdInput] = useState("");
-      const [pwdShow, setPwdShow] = useState(false);
-      const [pwdError, setPwdError] = useState("");
-      const [pwdAttempts, setPwdAttempts] = useState(0);
-      const [online, setOnline] = useState(navigator.onLine);
-      const [syncMsg, setSyncMsg] = useState("");
+      // Persist state safely to localStorage
+      useEffect(() => {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {
+          try {
+            const slim = {
+              ...state,
+              lcs: (state.lcs || []).map(({ pdfDataUrl, ...rest }) => rest),
+              pendingLCs: (state.pendingLCs || []).map(({ pdfDataUrl, ...rest }) => rest),
+            };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+          } catch (e2) {
+            console.error("localStorage save failed:", e2);
+          }
+        }
+      }, [state]);
+
+      // Register Service Worker for offline PWA
+      useEffect(() => {
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.register("./sw.js").catch(() => {});
+        }
+      }, []);
+
+      // Sub-tab states
+      const [searchSubTab, setSearchSubTab] = useState("all");
+      const [inputSubTab, setInputSubTab] = useState("basic");
+      const [costSubTab, setCostSubTab] = useState("params");
+      const [aitSubTab, setAitSubTab] = useState("amount");
+      const [ledgerSubTab, setLedgerSubTab] = useState("statement");
+      const [membersSubTab, setMembersSubTab] = useState("approvals");
+      const [remSubTab, setRemSubTab] = useState("auto");
+
+      // Sync & status
+      const [dbSyncStatus, setDbSyncStatus] = useState("");
+      const [queueCount, setQueueCount] = useState(0);
+      const [isOnline, setIsOnline] = useState(navigator.onLine);
+      const [pdfReading, setPdfReading] = useState(false);
+
+      // Login
       const [loginRole, setLoginRole] = useState("Admin");
       const [loginUser, setLoginUser] = useState("sifatz051");
       const [loginPass, setLoginPass] = useState("");
-      const [searchQ, setSearchQ] = useState("");
-      const [editingLC, setEditingLC] = useState(null);
-      const [previewLC, setPreviewLC] = useState(null);
+      const [loginError, setLoginError] = useState("");
 
-      // Input (New Entry Only)
-      const [form, setForm] = useState({
-        category: "Out-House",
+      // Modals & Drawers
+      const [previewLC, setPreviewLC] = useState(null);
+      const [printMode, setPrintMode] = useState("Report");
+      const [printOrientation, setPrintOrientation] = useState("landscape");
+      const [auditTargetLC, setAuditTargetLC] = useState(null);
+      const [showAssistant, setShowAssistant] = useState(false);
+      const [chatInput, setChatInput] = useState("");
+      const [chatMessages, setChatMessages] = useState([
+        {
+          id: "welcome",
+          role: "bot",
+          text: "Hi! I'm your read-only LC Assistant. Ask me:\n• Where to enter or search an LC (full, last-5-char, or B/E)\n• How Input → Pending → Admin Approval works\n• Status/history of any LC (e.g. \"LC 10352 history\")",
+        },
+      ]);
+
+      // Idle Auto-Logout state
+      const [idleWarningSec, setIdleWarningSec] = useState(null);
+      const lastActivityRef = useRef(Date.now());
+
+      const logActivity = useCallback((action, lcNo = "-", summary = "", actorOverride = null) => {
+        const entry = {
+          id: "act-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+          timestamp: new Date().toISOString().replace("T", " ").slice(0, 19),
+          user: actorOverride?.user || state.username || "Unknown",
+          role: actorOverride?.role || state.role || "Member",
+          action,
+          lcNo: lcNo || "-",
+          summary: summary || "",
+        };
+        setState((prev) => ({
+          ...prev,
+          activityHistory: [entry, ...(prev.activityHistory || [])].slice(0, 500),
+        }));
+      }, [state.username, state.role]);
+
+      const performLogout = useCallback((reason = "Manual logout") => {
+        logActivity("LOGOUT", "-", reason);
+        setIdleWarningSec(null);
+        setState((prev) => ({ ...prev, isLoggedIn: false }));
+      }, [logActivity]);
+
+      // Reset idle timer on activity
+      useEffect(() => {
+        if (!state.isLoggedIn) return;
+        const resetTimer = () => {
+          lastActivityRef.current = Date.now();
+          if (idleWarningSec !== null) setIdleWarningSec(null);
+        };
+        const events = ["pointerdown", "touchstart", "keydown", "scroll", "mousemove"];
+        events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+        const interval = setInterval(() => {
+          const timeoutMs = (Number(state.idleTimeoutMin) || 10) * 60 * 1000;
+          const warnMs = 30 * 1000;
+          const elapsed = Date.now() - lastActivityRef.current;
+          const remaining = timeoutMs - elapsed;
+          if (remaining <= 0) {
+            performLogout(`Idle auto-logout (${state.idleTimeoutMin || 10} min)`);
+          } else if (remaining <= warnMs) {
+            setIdleWarningSec(Math.ceil(remaining / 1000));
+          } else {
+            setIdleWarningSec(null);
+          }
+        }, 1000);
+        return () => {
+          events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+          clearInterval(interval);
+        };
+      }, [state.isLoggedIn, state.idleTimeoutMin, idleWarningSec, performLogout]);
+
+      // Online/offline listeners & IndexedDB queue flush
+      const flushOfflineQueue = useCallback(async () => {
+        if (!navigator.onLine) return;
+        const items = await idbGetAllQueue();
+        setQueueCount(items.length);
+        if (items.length === 0) return;
+        const scriptUrl = state.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
+        let synced = 0;
+        for (const item of items) {
+          try {
+            const res = await fetch(scriptUrl, {
+              method: "POST",
+              headers: { "Content-Type": "text/plain;charset=utf-8" },
+              body: JSON.stringify(item.payload),
+            });
+            if (res.ok) {
+              await idbDeleteQueueItem(item.id);
+              synced++;
+            }
+          } catch {
+            break;
+          }
+        }
+        const remaining = await idbGetAllQueue();
+        setQueueCount(remaining.length);
+        if (synced > 0) setDbSyncStatus(`Synced ${synced} queued record(s) to Google Sheet ✓`);
+      }, [state.appsScriptUrl]);
+
+      useEffect(() => {
+        const onOnline = () => { setIsOnline(true); flushOfflineQueue(); };
+        const onOffline = () => setIsOnline(false);
+        window.addEventListener("online", onOnline);
+        window.addEventListener("offline", onOffline);
+        idbGetAllQueue().then((items) => setQueueCount(items.length));
+        return () => {
+          window.removeEventListener("online", onOnline);
+          window.removeEventListener("offline", onOffline);
+        };
+      }, [flushOfflineQueue]);
+
+      // Search state
+      const [searchQuery, setSearchQuery] = useState("");
+      const [searchBy, setSearchBy] = useState("all");
+      const [selectedSearchLcId, setSelectedSearchLcId] = useState(null);
+
+      // Input state
+      const [editingLCId, setEditingLCId] = useState(null);
+      const [inputCategory, setInputCategory] = useState("In-House");
+      const emptyForm = {
         lcNumber: "",
+        lcIssueDate: new Date().toISOString().slice(0, 10),
+        piNumber: "",
+        piDate: new Date().toISOString().slice(0, 10),
         customerName: "",
         brand: "",
         bank: "",
-        beNo: "",
-        beDate: new Date().toISOString().slice(0, 10),
+        invoiceNumber1: "",
+        invoiceNumber2: "",
+        invoiceNumber3: "",
+        eta: "",
+        etd: "",
+        totalContainer: "",
+        totalPallets: "",
+        shippingLine: "",
+        blNumber: "",
         lcPrice: "",
+        supplierPrice: "",
         docExRate: "122",
         ttUsd: "0",
         ttExRate: "125",
+        profit: "0",
+        uncertainCost: "0",
+        beNo: "",
+        beDate: new Date().toISOString().slice(0, 10),
+        beAmount: "0",
         aitAmount: "0",
-        items: [{ id: "i1", itemName: "", size: "23x36", mt: "" }],
-      });
+        insurance: "0",
+        bankCharge: "0",
+        ltr: "NO",
+        duty: "0",
+        cfCommission: "7000",
+        transport: "0",
+        labour: "0",
+        pdfName: "",
+        pdfLink: "",
+        pdfDataUrl: "",
+        items: [{ id: "new-1", itemName: "", size: "23x36", mt: "" }],
+      };
+      const [form, setForm] = useState(emptyForm);
 
-      // Costing (Out-House 5 compact rows)
-      const [costCat, setCostCat] = useState("Out-House");
-      const [profitMarginPct, setProfitMarginPct] = useState("0");
-      const [uncertainTk, setUncertainTk] = useState("0");
+      // Costing state
+      const [selectedLcIdForCosting, setSelectedLcIdForCosting] = useState("");
+      const [costingSplitMode, setCostingSplitMode] = useState(false);
+      const [costingCategory, setCostingCategory] = useState("In-House");
+      const [costParams, setCostParams] = useState({
+        lcNo: "",
+        brand: "",
+        piMt1: "0",
+        piMt2: "0",
+        lcRate: "650",
+        supplierRate: "680",
+        exRate: "122",
+        ttUsd: "0",
+        ttExRate: "125",
+        profitMarginPct: "0.35",
+        uncertainTk: "0",
+        date: new Date().toISOString().slice(0, 10),
+      });
       const [landedRows, setLandedRows] = useState([
-        { id: "r1", label: "Document", amount: 0 },
-        { id: "r2", label: "T.T.", amount: 0 },
-        { id: "r3", label: "Profit Margin", amount: 0 },
-        { id: "r4", label: "Uncertain Cost", amount: 0 },
-        { id: "r5", label: "Extra / Contingency", amount: 0 },
+        { id: "c-1", label: "Amendment", amount: "0" },
+        { id: "c-2", label: "Document", amount: "0" },
+        { id: "c-3", label: "Insurance", amount: "0" },
+        { id: "c-4", label: "Margin (1)", amount: "0" },
+        { id: "c-5", label: "Margin (2)", amount: "0" },
+        { id: "c-6", label: "Com: & others", amount: "0" },
+        { id: "c-7", label: "Labour", amount: "0" },
+        { id: "c-8", label: "Transport", amount: "0" },
+        { id: "c-9", label: "T.T.", amount: "0" },
+        { id: "c-10", label: "Duty (1)", amount: "0" },
+        { id: "c-11", label: "Duty (2)", amount: "0" },
+        { id: "c-12", label: "C&F Commission", amount: "7000" },
+      ]);
+      const [pricingItems, setPricingItems] = useState([
+        { id: "p-1", gsm: "150", size: "DD", w: "23", l: "36", customUnit: "REAM", mt: "10", millUsd: "650" },
+      ]);
+      const [cargoRows, setCargoRows] = useState([
+        { id: "cg-1", mt: "10", gsm: "100", w: "23", l: "36" },
       ]);
 
-      // AIT & Ledger filters
-      const [aitYear, setAitYear] = useState(getTaxYear(new Date().toISOString()));
-      const [ledgerFilter, setLedgerFilter] = useState("All");
-      const [showPrintMenu, setShowPrintMenu] = useState(false);
-      const [showExportMenu, setShowExportMenu] = useState(false);
+      // AIT state
+      const availableTaxYears = useMemo(() => {
+        const s = new Set(["2024-2025", "2025-2026", "2026-2027"]);
+        (state.lcs || []).forEach((lc) => s.add(getTaxYearForDate(lc.beDate || lc.lcIssueDate)));
+        return Array.from(s).sort();
+      }, [state.lcs]);
+      const [selectedTaxYear, setSelectedTaxYear] = useState("2026-2027");
+      const [aitSearch, setAitSearch] = useState("");
+      const [aitBankFilter, setAitBankFilter] = useState("All");
 
-      // Admin vault key
-      const [vaultKey, setVaultKey] = useState("lc-traker-vault-key");
-      const [showVaultKey, setShowVaultKey] = useState(false);
+      // Ledger state
+      const [ledgerCatFilter, setLedgerCatFilter] = useState("All");
+      const [newLedgerEntry, setNewLedgerEntry] = useState({
+        date: new Date().toISOString().slice(0, 10),
+        party: "",
+        category: "Inhouse",
+        type: "Payment",
+        lcNo: "",
+        paymentType: "Bank",
+        debit: "0",
+        credit: "0",
+        note: "",
+      });
 
-      useEffect(() => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      }, [state]);
+      // Members & Reminders state
+      const [newMember, setNewMember] = useState({ name: "", memberId: "", password: "" });
+      const [newReminder, setNewReminder] = useState({ title: "", lcNo: "", dueDate: "", note: "" });
 
-      useEffect(() => {
-        const up = () => setOnline(true);
-        const down = () => setOnline(false);
-        window.addEventListener("online", up);
-        window.addEventListener("offline", down);
-        if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
-        return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); };
-      }, []);
+      // Total form MT
+      const totalFormMT = useMemo(
+        () => (form.items || []).reduce((sum, it) => sum + (parseFloat(it.mt) || 0), 0),
+        [form.items]
+      );
+      const autoDocValueUsd = useMemo(
+        () => totalFormMT * (parseFloat(form.lcPrice) || 0),
+        [totalFormMT, form.lcPrice]
+      );
 
-      const logActivity = (action, lcNo = "-", summary = "") => {
-        const entry = {
-          id: "act-" + Date.now(),
-          timestamp: new Date().toISOString().replace("T", " ").slice(0, 19),
-          user: state.username,
-          role: state.role,
-          action,
-          lcNo,
-          summary,
+      // Snapshot lock check
+      const activeCostingLC = useMemo(
+        () => (state.lcs || []).find((l) => l.id === selectedLcIdForCosting || (costParams.lcNo && l.lcNumber === costParams.lcNo.trim())),
+        [state.lcs, selectedLcIdForCosting, costParams.lcNo]
+      );
+      const isCostingLocked = Boolean(activeCostingLC && activeCostingLC.confirmedCosting);
+
+      // Locked Costing Math (VERBATIM)
+      const costMetrics = useMemo(() => {
+        const totalMT = Math.max(0.00001, (parseFloat(costParams.piMt1) || 0) + (parseFloat(costParams.piMt2) || 0));
+        const totalLandedBDT = landedRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+        const ttPartBDT = (parseFloat(costParams.ttUsd) || 0) * (parseFloat(costParams.ttExRate) || 125);
+        const lcPartBDT = Math.max(0, totalLandedBDT - ttPartBDT);
+
+        const outhouseDocBDT =
+          parseFloat(landedRows.find((r) => String(r.label || "").toLowerCase().includes("document"))?.amount) ||
+          (parseFloat(costParams.lcRate) || 0) * totalMT * (parseFloat(costParams.exRate) || 120);
+
+        const profitMarginPct = parseFloat(costParams.profitMarginPct ?? 0) || 0;
+        const outhouseProfitBDT =
+          costingCategory === "Out-House" ? outhouseDocBDT * (profitMarginPct / 100) : 0;
+        const outhouseUncertainBDT =
+          costingCategory === "Out-House" ? parseFloat(costParams.uncertainTk ?? 0) || 0 : 0;
+
+        const grandTotalCost = totalLandedBDT + outhouseProfitBDT + outhouseUncertainBDT;
+        const grandPerMT = grandTotalCost / totalMT;
+
+        return {
+          totalMT,
+          totalLandedBDT,
+          ttPartBDT,
+          lcPartBDT,
+          outhouseProfitBDT,
+          outhouseUncertainBDT,
+          grandTotalCost,
+          grandPerMT,
         };
-        setState((prev) => ({ ...prev, activityHistory: [entry, ...(prev.activityHistory || [])].slice(0, 300) }));
-      };
+      }, [costParams, landedRows, costingCategory]);
 
-      const SUB_TABS = {
-        Search: ["Query & Results", "Edit / Confirmed View"],
-        Input: ["LC & Party", "Items & MT (.000000)", "Rates & Docs"],
-        Costing: ["LC Sync", "Paper Items Table", "Landed Costing (5-Row)", "Confirmed & Print"],
-        AIT: ["Summary", "AIT Table", "Print/Export"],
-        Ledger: ["Filters", "Ledger Table", "Print/Export"],
-        Members: ["Endpoints", "Approvals & Users", "Vault & Watermark", "Audit Log"],
-        Reminders: ["All Reminders"],
-      };
+      // Load LC into Costing
+      const handleLoadLcIntoCosting = (lcId) => {
+        setSelectedLcIdForCosting(lcId);
+        const found = (state.lcs || []).find((x) => x.id === lcId);
+        if (!found) return;
+        setCostingCategory(found.category || "In-House");
+        const totalMt = (found.items || []).reduce((acc, it) => acc + (parseFloat(it.mt) || 0), 0);
+        const mt1 = found.items?.[0] ? parseFloat(found.items[0].mt) || 0 : totalMt;
+        const mt2 = found.items?.[1] ? parseFloat(found.items[1].mt) || 0 : 0;
+        const docTk = (parseFloat(found.docValue) || 0) * (parseFloat(found.docExRate) || 122);
+        const ttTk = (parseFloat(found.ttUsd) || 0) * (parseFloat(found.ttExRate) || 125);
 
-      const switchModule = (m) => {
-        setTab(m);
-        setSubTab((SUB_TABS[m] && SUB_TABS[m][0]) || "");
-      };
-
-      const requestPasswordGate = (label, actionFn) => {
-        setPwdInput("");
-        setPwdError("");
-        setPwdGate({ label, actionFn });
-      };
-
-      const confirmPasswordGate = (e) => {
-        e.preventDefault();
-        if (!pwdInput.trim()) {
-          setPwdError("Password required.");
-          return;
-        }
-        if (pwdAttempts >= 5) {
-          setPwdError("Too many attempts. Wait and retry.");
-          return;
-        }
-        // Verify password is entered (never store raw password in logs)
-        logActivity("AUTH_VERIFIED_SAVE", form.lcNumber || "-", `Verified save: ${pwdGate.label}`);
-        const fn = pwdGate.actionFn;
-        setPwdGate(null);
-        setPwdInput("");
-        setPwdAttempts(0);
-        if (fn) fn();
-      };
-
-      const parseChatCommand = (raw) => {
-        const text = String(raw || "").trim();
-        if (!text) return null;
-        const low = text.toLowerCase();
-        const changes = [];
-        let m;
-        if ((m = text.match(/\b(?:lc|এলসি)\s*[:#]?\s*([a-z0-9-]{4,})/i))) {
-          changes.push({ field: "lcNumber", value: m[1], target: "Input / Costing" });
-        }
-        if ((m = text.match(/\b(?:margin|প্রফিট|মার্জিন)\s*[:=]?\s*(\d+(?:\.\d+)?)/i))) {
-          changes.push({ field: "profitMarginPct", value: m[1], target: "Costing (Out-House)" });
-        }
-        if ((m = text.match(/\b(?:uncertain|আনসার্টেন)\s*[:=]?\s*(\d+(?:\.\d+)?)/i))) {
-          changes.push({ field: "uncertainTk", value: m[1], target: "Costing (Direct BDT)" });
-        }
-        if ((m = text.match(/\b(?:bank|ব্যাংক)\s*[:=]?\s*([a-z0-9 ]{2,20})/i))) {
-          changes.push({ field: "bank", value: m[1].trim(), target: "Input" });
-        }
-        if ((m = text.match(/\b(?:mt|মেট্রিক)\s*[:=]?\s*(\d+(?:\.\d+)?)/i))) {
-          changes.push({ field: "itemMt", value: parseFloat(m[1]).toFixed(6), target: "Input Items" });
-        }
-        if (low.includes("costing") || low.includes("কস্টিং")) changes.push({ field: "navigate", value: "Costing", target: "Module" });
-        if (low.includes("ait")) changes.push({ field: "navigate", value: "AIT", target: "Module" });
-        if (low.includes("ledger") || low.includes("লেজার")) changes.push({ field: "navigate", value: "Ledger", target: "Module" });
-        if (low.includes("search") || low.includes("খোঁজ")) changes.push({ field: "navigate", value: "Search", target: "Module" });
-        if (changes.length === 0) return null;
-        return { raw: text, changes };
-      };
-
-      const applyChatPreview = () => {
-        if (!chatPreview) return;
-        const cmd = chatPreview;
-        requestPasswordGate(`Apply chatbot command (${cmd.raw})`, () => {
-          cmd.changes.forEach((ch) => {
-            if (ch.field === "lcNumber") setForm((p) => ({ ...p, lcNumber: ch.value }));
-            if (ch.field === "bank") setForm((p) => ({ ...p, bank: ch.value }));
-            if (ch.field === "profitMarginPct") setProfitMarginPct(ch.value);
-            if (ch.field === "uncertainTk") setUncertainTk(ch.value);
-            if (ch.field === "itemMt") {
-              setForm((p) => ({
-                ...p,
-                items: p.items.map((it, idx) => (idx === 0 ? { ...it, mt: ch.value } : it)),
-              }));
-            }
-            if (ch.field === "navigate") switchModule(ch.value);
-          });
-          logActivity("CHAT_CMD_APPLIED", form.lcNumber || "-", cmd.raw);
-          setChatLog((l) => [...l, { role: "bot", text: `Applied: ${cmd.changes.map((c) => `${c.field}=${c.value}`).join(", ")}` }]);
-          setChatPreview(null);
+        setCostParams({
+          lcNo: found.lcNumber || "",
+          brand: found.brand || "",
+          piMt1: String(mt1),
+          piMt2: String(mt2),
+          lcRate: String(parseFloat(found.lcPrice) || 650),
+          supplierRate: String(parseFloat(found.supplierPrice) || 680),
+          exRate: String(parseFloat(found.docExRate) || 122),
+          ttUsd: String(parseFloat(found.ttUsd) || 0),
+          ttExRate: String(parseFloat(found.ttExRate) || 125),
+          profitMarginPct: "0.35",
+          uncertainTk: String(parseFloat(found.uncertainCost) || 0),
+          date: found.lcIssueDate || new Date().toISOString().slice(0, 10),
         });
+        setLandedRows([
+          { id: "c-1", label: "Amendment", amount: "0" },
+          { id: "c-2", label: "Document", amount: String(docTk || parseFloat(found.beAmount) || 0) },
+          { id: "c-3", label: "Insurance", amount: String(parseFloat(found.insurance) || 0) },
+          { id: "c-4", label: "Margin (1)", amount: "0" },
+          { id: "c-5", label: "Margin (2)", amount: "0" },
+          { id: "c-6", label: "Com: & others", amount: String(parseFloat(found.bankCharge) || 0) },
+          { id: "c-7", label: "Labour", amount: String(parseFloat(found.labour) || 0) },
+          { id: "c-8", label: "Transport", amount: String(parseFloat(found.transport) || 0) },
+          { id: "c-9", label: "T.T.", amount: String(ttTk) },
+          { id: "c-10", label: "Duty (1)", amount: String(parseFloat(found.duty) || 0) },
+          { id: "c-11", label: "Duty (2)", amount: "0" },
+          { id: "c-12", label: "C&F Commission", amount: String(parseFloat(found.cfCommission) || 7000) },
+        ]);
       };
 
-      const totalFormMT = useMemo(() => (form.items || []).reduce((s, it) => s + (parseFloat(it.mt) || 0), 0), [form.items]);
-
-      // Live auto-sync Input -> Costing Document & TT
+      // Live auto-sync Input -> Costing when not locked
       useEffect(() => {
-        const docBdt = totalFormMT * (parseFloat(form.lcPrice) || 0) * (parseFloat(form.docExRate) || 122);
-        const ttBdt = (parseFloat(form.ttUsd) || 0) * (parseFloat(form.ttExRate) || 125);
-        const pmBdt = costCat === "Out-House" ? docBdt * ((parseFloat(profitMarginPct) || 0) / 100) : 0;
-        const uncBdt = costCat === "Out-House" ? (parseFloat(uncertainTk) || 0) : 0;
-        setLandedRows((prev) =>
-          prev.map((r) => {
-            if (r.label === "Document") return { ...r, amount: Number(docBdt.toFixed(2)) };
-            if (r.label === "T.T.") return { ...r, amount: Number(ttBdt.toFixed(2)) };
-            if (r.label === "Profit Margin") return { ...r, amount: Number(pmBdt.toFixed(2)) };
-            if (r.label === "Uncertain Cost") return { ...r, amount: Number(uncBdt.toFixed(2)) };
-            return r;
-          })
-        );
-      }, [totalFormMT, form.lcPrice, form.docExRate, form.ttUsd, form.ttExRate, costCat, profitMarginPct, uncertainTk]);
+        if (!form.lcNumber.trim()) return;
+        const match = (state.lcs || []).find((l) => l.lcNumber === form.lcNumber.trim());
+        if (match && match.confirmedCosting) return;
+        setCostParams((prev) => ({
+          ...prev,
+          lcNo: form.lcNumber.trim(),
+          brand: form.brand || prev.brand,
+          lcRate: form.lcPrice || prev.lcRate,
+          exRate: form.docExRate || prev.exRate,
+          ttUsd: form.ttUsd || prev.ttUsd,
+          ttExRate: form.ttExRate || prev.ttExRate,
+          piMt1: String(form.items?.[0]?.mt || prev.piMt1),
+          piMt2: String(form.items?.[1]?.mt || "0"),
+          uncertainTk: inputCategory === "Out-House" ? String(form.uncertainCost || "0") : prev.uncertainTk,
+        }));
+      }, [form.lcNumber, form.brand, form.lcPrice, form.docExRate, form.ttUsd, form.ttExRate, form.items, form.uncertainCost, inputCategory, state.lcs]);
 
-      const totalCost = useMemo(() => landedRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0), [landedRows]);
-      const costPerMT = totalFormMT > 0 ? totalCost / totalFormMT : 0;
-
-      const handleLogin = (e) => {
-        e.preventDefault();
-        if (loginRole === "Admin" && loginUser.trim() === "sifatz051") {
-          setState((p) => ({ ...p, isLoggedIn: true, role: "Admin", username: "sifatz051" }));
-        } else if (loginRole === "Member" && loginUser.trim()) {
-          setState((p) => ({ ...p, isLoggedIn: true, role: "Member", username: loginUser.trim() }));
-        } else {
-          alert("Admin ID must be sifatz051");
+      // Confirm / Lock Costing Snapshot
+      const handleSaveCostingToLC = () => {
+        const target = (state.lcs || []).find((l) => l.id === selectedLcIdForCosting || (costParams.lcNo && l.lcNumber === costParams.lcNo.trim()));
+        if (!target) {
+          alert("Select or enter an existing LC Number first.");
+          return;
         }
+        if (target.confirmedCosting && state.role !== "Admin") {
+          alert("Costing snapshot is locked. Only Admin can create a revision.");
+          return;
+        }
+        const snap = {
+          confirmedAt: new Date().toISOString().replace("T", " ").slice(0, 19),
+          confirmedBy: state.username,
+          mode: `${costingCategory} ${costingSplitMode ? "Split" : "Flat"}`,
+          category: costingCategory,
+          totalMT: costMetrics.totalMT,
+          totalLandedCost: costMetrics.grandTotalCost,
+          landedPerMT: costMetrics.grandPerMT,
+          profitBdt: costMetrics.outhouseProfitBDT,
+          uncertainBdt: costMetrics.outhouseUncertainBDT,
+          landedRows: landedRows.map((r) => ({ ...r })),
+        };
+        setState((prev) => ({
+          ...prev,
+          lcs: (prev.lcs || []).map((l) => {
+            if (l.id !== target.id) return l;
+            const prevHist = Array.isArray(l.costingHistory) ? l.costingHistory : [];
+            return {
+              ...l,
+              confirmedCosting: snap,
+              costingHistory: l.confirmedCosting ? [l.confirmedCosting, ...prevHist] : prevHist,
+              costingData: {
+                mode: snap.mode,
+                landedPerMT: snap.landedPerMT,
+                totalLandedCost: snap.totalLandedCost,
+                profit: snap.profitBdt,
+                uncertainCost: snap.uncertainBdt,
+              },
+            };
+          }),
+        }));
+        logActivity(
+          target.confirmedCosting ? "COSTING_REVISION" : "COSTING_LOCKED",
+          target.lcNumber,
+          `Locked ৳${fmtNum(costMetrics.grandTotalCost, 2)} (৳${fmtNum(costMetrics.grandPerMT, 2)}/MT)`
+        );
+        setDbSyncStatus(`Costing locked for LC #${target.lcNumber} ✓`);
       };
 
-      const handleSaveNewLC = (e) => {
+      // Save Input LC (Admin -> main, Member -> pendingLCs) + offline queue
+      const handleSaveInputLC = async (e) => {
         e.preventDefault();
-        if (!form.lcNumber.trim()) return alert("Enter LC Number");
-        const newLc = {
-          id: "lc-" + Date.now(),
-          ...form,
-          totalMT: parseFloat(totalFormMT.toFixed(6)),
-          docValue: parseFloat((totalFormMT * (parseFloat(form.lcPrice) || 0)).toFixed(6)),
-          costingData: { mode: `${costCat}`, totalLandedCost: totalCost, landedPerMT: costPerMT },
+        if (!form.lcNumber.trim()) {
+          alert("Please enter LC Number.");
+          return;
+        }
+        if (pdfReading) {
+          alert("PDF is still loading...");
+          return;
+        }
+        const docValUsd = autoDocValueUsd;
+        const docValTk = docValUsd * (parseFloat(form.docExRate) || 122);
+        const ttTk = (parseFloat(form.ttUsd) || 0) * (parseFloat(form.ttExRate) || 125);
+        const profitVal = inputCategory === "Out-House" ? parseFloat(form.profit) || 0 : 0;
+        const uncertainVal = inputCategory === "Out-House" ? parseFloat(form.uncertainCost) || 0 : 0;
+        const totalEst =
+          docValTk +
+          ttTk +
+          (parseFloat(form.insurance) || 0) +
+          (parseFloat(form.bankCharge) || 0) +
+          (parseFloat(form.duty) || 0) +
+          (parseFloat(form.cfCommission) || 0) +
+          (parseFloat(form.transport) || 0) +
+          (parseFloat(form.labour) || 0) +
+          profitVal +
+          uncertainVal;
+
+        const invoices = [form.invoiceNumber1, form.invoiceNumber2, form.invoiceNumber3]
+          .map((s) => String(s || "").trim())
+          .filter(Boolean)
+          .join(", ");
+
+        const record = {
+          id: editingLCId || "lc-" + Date.now(),
+          category: inputCategory,
+          lcNumber: form.lcNumber.trim(),
+          lcIssueDate: form.lcIssueDate,
+          piNumber: form.piNumber,
+          piDate: form.piDate,
+          customerName: form.customerName,
+          brand: form.brand,
+          bank: form.bank,
+          invoiceNumber: invoices,
+          invoiceNumber1: form.invoiceNumber1,
+          invoiceNumber2: form.invoiceNumber2,
+          invoiceNumber3: form.invoiceNumber3,
+          eta: form.eta,
+          etd: form.etd,
+          totalContainer: form.totalContainer,
+          totalPallets: form.totalPallets,
+          shippingLine: form.shippingLine,
+          blNumber: form.blNumber,
+          orderedQuantity: totalFormMT,
+          lcPrice: parseFloat(form.lcPrice) || 0,
+          supplierPrice: parseFloat(form.supplierPrice) || 0,
+          docValue: docValUsd,
+          docExRate: parseFloat(form.docExRate) || 122,
+          ttUsd: parseFloat(form.ttUsd) || 0,
+          ttExRate: parseFloat(form.ttExRate) || 125,
+          profit: profitVal,
+          uncertainCost: uncertainVal,
+          beNo: form.beNo,
+          beDate: form.beDate,
+          beAmount: parseFloat(form.beAmount) || docValTk,
+          aitAmount: parseFloat(form.aitAmount) || 0,
+          insurance: parseFloat(form.insurance) || 0,
+          bankCharge: parseFloat(form.bankCharge) || 0,
+          ltr: form.ltr || "NO",
+          duty: parseFloat(form.duty) || 0,
+          cfCommission: parseFloat(form.cfCommission) || 0,
+          transport: parseFloat(form.transport) || 0,
+          labour: parseFloat(form.labour) || 0,
+          pdfName: form.pdfName || "",
+          pdfLink: isRealDriveFileUrl(form.pdfLink) ? form.pdfLink : "",
+          pdfDataUrl: form.pdfDataUrl || "",
+          items: (form.items || []).map((it) => ({ ...it, mt: parseFloat(it.mt) || 0 })),
+          costingData: {
+            mode: `${inputCategory} Input`,
+            landedPerMT: totalFormMT > 0 ? totalEst / totalFormMT : 0,
+            totalLandedCost: totalEst,
+            profit: profitVal,
+            uncertainCost: uncertainVal,
+          },
         };
-        if (state.role !== "Admin") {
-          setState((p) => ({ ...p, pendingLCs: [{ ...newLc, submittedBy: state.username }, ...(p.pendingLCs || [])] }));
-          logActivity("SUBMIT_PENDING", newLc.lcNumber, "Member submitted new LC for approval");
-          alert("Submitted to Pending Approvals.");
-        } else {
-          setState((p) => ({ ...p, lcs: [newLc, ...(p.lcs || [])] }));
-          logActivity("LC_CREATED", newLc.lcNumber, "Admin created new LC record");
-          fetch(state.appsScriptUrl, {
+
+        // Sync or queue via IndexedDB
+        const scriptUrl = state.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
+        if (navigator.onLine) {
+          fetch(scriptUrl, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify(newLc),
-          }).then(() => setSyncMsg("Synced")).catch(() => setSyncMsg("Queued offline"));
-          alert("New LC saved!");
+            body: JSON.stringify(record),
+          })
+            .then(async (res) => {
+              const text = await res.text();
+              let data = null;
+              try { data = JSON.parse(text); } catch {}
+              if (data?.pdfUrl && isRealDriveFileUrl(data.pdfUrl)) {
+                setState((prev) => ({
+                  ...prev,
+                  lcs: (prev.lcs || []).map((x) => x.id === record.id ? { ...x, pdfLink: data.pdfUrl } : x),
+                  pendingLCs: (prev.pendingLCs || []).map((x) => x.id === record.id ? { ...x, pdfLink: data.pdfUrl } : x),
+                }));
+              }
+              setDbSyncStatus(`Synced LC #${record.lcNumber} ✓`);
+            })
+            .catch(async () => {
+              await idbAddQueueItem({ id: "q-" + Date.now(), payload: record, createdAt: Date.now() });
+              const items = await idbGetAllQueue();
+              setQueueCount(items.length);
+              setDbSyncStatus(`Offline queued LC #${record.lcNumber} (${items.length} pending)`);
+            });
+        } else {
+          await idbAddQueueItem({ id: "q-" + Date.now(), payload: record, createdAt: Date.now() });
+          const items = await idbGetAllQueue();
+          setQueueCount(items.length);
+          setDbSyncStatus(`Saved offline & queued LC #${record.lcNumber}`);
         }
-        setForm({ ...form, lcNumber: "", beNo: "", items: [{ id: "i-" + Date.now(), itemName: "", size: "23x36", mt: "" }] });
+
+        if (editingLCId && state.role === "Admin") {
+          setState((prev) => ({
+            ...prev,
+            lcs: (prev.lcs || []).map((item) => (item.id === editingLCId ? record : item)),
+            activeTab: "Search",
+          }));
+          logActivity("LC_UPDATED", record.lcNumber, `Admin edited LC (${inputCategory})`);
+          setEditingLCId(null);
+          setForm(emptyForm);
+        } else if (state.role !== "Admin") {
+          const pending = {
+            ...record,
+            submittedBy: state.username,
+            submittedAt: new Date().toISOString().slice(0, 10),
+          };
+          setState((prev) => ({
+            ...prev,
+            pendingLCs: [pending, ...(prev.pendingLCs || [])],
+          }));
+          logActivity("LC_SUBMITTED_PENDING", record.lcNumber, `Submitted by ${state.username} for Admin approval`);
+          setForm(emptyForm);
+          setDbSyncStatus(`LC #${record.lcNumber} sent to Pending Approvals`);
+        } else {
+          setState((prev) => ({
+            ...prev,
+            lcs: [record, ...(prev.lcs || [])],
+            ledger: [
+              {
+                id: "ld-" + Date.now(),
+                date: record.lcIssueDate,
+                party: record.customerName || "General Party",
+                category: inputCategory === "Out-House" ? "Outhouse" : "Inhouse",
+                type: "Shipment",
+                lcNo: record.lcNumber,
+                paymentType: "LC / Bank",
+                debit: totalEst,
+                credit: 0,
+                note: `From ${inputCategory} Input`,
+              },
+              ...(prev.ledger || []),
+            ],
+          }));
+          logActivity("LC_CREATED", record.lcNumber, `Created (${inputCategory}, ${fmtMT(totalFormMT)} MT)`);
+          setForm(emptyForm);
+        }
       };
 
-      const handleLockCosting = () => {
-        const lcNo = form.lcNumber.trim() || state.lcs[0]?.lcNumber;
-        const target = state.lcs.find((l) => l.lcNumber === lcNo);
-        if (!target) return alert("Save or select an LC first.");
-        const snapshotHash = "M-" + Math.abs(Math.round(totalCost * 100)).toString(16).toUpperCase();
-        const snap = {
-          confirmedAt: new Date().toISOString(),
-          confirmedBy: state.username,
-          category: costCat,
-          profitMarginPct: parseFloat(profitMarginPct) || 0,
-          uncertainCost: parseFloat(uncertainTk) || 0,
-          landedRows: landedRows.map((r) => ({ ...r })),
-          totalMT: parseFloat(totalFormMT.toFixed(6)),
-          totalLandedCost: totalCost,
-          landedPerMT: costPerMT,
-          snapshotHash,
-        };
-        setState((p) => ({
-          ...p,
-          lcs: p.lcs.map((l) =>
-            l.id !== target.id
-              ? l
-              : { ...l, confirmedCosting: snap, costingHistory: l.confirmedCosting ? [l.confirmedCosting, ...(l.costingHistory || [])] : (l.costingHistory || []) }
+      const openLcPdf = (lc) => {
+        if (isRealDriveFileUrl(lc?.pdfLink)) {
+          window.open(lc.pdfLink, "_blank", "noopener,noreferrer");
+          return;
+        }
+        if (lc?.pdfDataUrl && String(lc.pdfDataUrl).startsWith("data:")) {
+          const parts = String(lc.pdfDataUrl).split(",");
+          const mime = (parts[0].match(/:(.*?);/) || [])[1] || "application/pdf";
+          const bstr = atob(parts[1] || "");
+          const bytes = new Uint8Array(bstr.length);
+          for (let i = 0; i < bstr.length; i++) bytes[i] = bstr.charCodeAt(i);
+          const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+          window.open(url, "_blank", "noopener,noreferrer");
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          return;
+        }
+        alert("No PDF file attached to this LC.");
+      };
+
+      // Search filtering (supports full & last-5-char LC search & B/E search)
+      const filteredLCs = useMemo(() => {
+        return (state.lcs || []).filter((lc) => {
+          if (searchSubTab === "inhouse" && lc.category !== "In-House") return false;
+          if (searchSubTab === "outhouse" && lc.category !== "Out-House") return false;
+          if (!searchQuery.trim()) return true;
+          const q = searchQuery.trim().toLowerCase();
+          const lcNo = String(lc.lcNumber || "").toLowerCase();
+          const beNo = String(lc.beNo || "").toLowerCase();
+          if (searchBy === "lc") return lcNo.includes(q) || (q.length >= 4 && lcNo.endsWith(q));
+          if (searchBy === "be") return beNo.includes(q);
+          return (
+            lcNo.includes(q) ||
+            (q.length >= 4 && lcNo.endsWith(q)) ||
+            beNo.includes(q) ||
+            String(lc.customerName || "").toLowerCase().includes(q) ||
+            String(lc.bank || "").toLowerCase().includes(q) ||
+            String(lc.brand || "").toLowerCase().includes(q)
+          );
+        });
+      }, [state.lcs, searchSubTab, searchQuery, searchBy]);
+
+      const activeSearchLC = useMemo(() => {
+        if (selectedSearchLcId) return filteredLCs.find((l) => l.id === selectedSearchLcId) || null;
+        return null;
+      }, [filteredLCs, selectedSearchLcId]);
+
+      // AIT rows
+      const aitRows = useMemo(() => {
+        return (state.lcs || [])
+          .filter((lc) => getTaxYearForDate(lc.beDate || lc.lcIssueDate) === selectedTaxYear)
+          .filter((lc) => aitBankFilter === "All" || lc.bank === aitBankFilter)
+          .filter((lc) => {
+            if (!aitSearch.trim()) return true;
+            const q = aitSearch.toLowerCase();
+            return (
+              String(lc.lcNumber || "").toLowerCase().includes(q) ||
+              String(lc.beNo || "").toLowerCase().includes(q) ||
+              String(lc.bank || "").toLowerCase().includes(q)
+            );
+          })
+          .map((lc, i) => {
+            const docUsd = parseFloat(lc.docValue) || 0;
+            const docTk = parseFloat(lc.beAmount) || docUsd * (parseFloat(lc.docExRate) || 122);
+            const total =
+              docTk +
+              (parseFloat(lc.insurance) || 0) +
+              (parseFloat(lc.bankCharge) || 0) +
+              (parseFloat(lc.duty) || 0) +
+              (parseFloat(lc.cfCommission) || 0) +
+              (parseFloat(lc.transport) || 0) +
+              (parseFloat(lc.labour) || 0);
+            return {
+              no: i + 1,
+              id: lc.id,
+              beDate: lc.beDate || lc.lcIssueDate || "-",
+              beNo: lc.beNo || "-",
+              lcNumber: lc.lcNumber || "-",
+              bank: lc.bank || "-",
+              party: lc.customerName || "-",
+              docUsd,
+              docTk,
+              ait: parseFloat(lc.aitAmount) || 0,
+              duty: parseFloat(lc.duty) || 0,
+              insurance: parseFloat(lc.insurance) || 0,
+              bankCharge: parseFloat(lc.bankCharge) || 0,
+              cfComm: parseFloat(lc.cfCommission) || 0,
+              transport: parseFloat(lc.transport) || 0,
+              labour: parseFloat(lc.labour) || 0,
+              total,
+            };
+          });
+      }, [state.lcs, selectedTaxYear, aitBankFilter, aitSearch]);
+
+      const aitTotals = useMemo(
+        () =>
+          aitRows.reduce(
+            (a, r) => ({
+              ait: a.ait + r.ait,
+              docUsd: a.docUsd + r.docUsd,
+              total: a.total + r.total,
+            }),
+            { ait: 0, docUsd: 0, total: 0 }
           ),
-        }));
-        logActivity(target.confirmedCosting ? "COSTING_REVISION_CREATED" : "COSTING_CONFIRMED", target.lcNumber, `Locked ${snapshotHash}`);
-        alert(`Confirmed Costing locked (${snapshotHash})`);
-      };
+        [aitRows]
+      );
 
-      const filteredLCs = useMemo(() => (state.lcs || []).filter((lc) => matchLC(lc, searchQ)), [state.lcs, searchQ]);
-      const aitRows = useMemo(() => (state.lcs || []).filter((lc) => getTaxYear(lc.beDate || lc.lcIssueDate) === aitYear), [state.lcs, aitYear]);
-
-      const triggerPrint = (orientation) => {
-        const el = document.getElementById("mobile-print-page");
-        if (el) el.textContent = `@page { size: A4 ${orientation}; margin: 10mm; }`;
-        setShowPrintMenu(false);
-        window.print();
-      };
-
-      const exportExcel = () => {
-        if (!window.XLSX) return alert("SheetJS unavailable offline.");
-        const rows = aitRows.map((l) => ({
-          LC: l.lcNumber, BE: l.beNo || "", Party: l.customerName || "", Bank: l.bank || "",
-          MT: fmtMT(l.totalMT), DocUSD: fmtUSD(l.docValue), AIT: parseFloat(l.aitAmount) || 0,
-        }));
-        const ws = window.XLSX.utils.json_to_sheet(rows);
+      // Exports
+      const exportAitExcel = async () => {
+        if (!window.XLSX) { alert("SheetJS not loaded."); return; }
+        const headers = ["NO", "BE Date", "BE No", "LC Number", "Bank", "Doc USD", "AIT (BDT)", "Total (BDT)"];
+        const rows = aitRows.map((r) => [r.no, r.beDate, r.beNo, r.lcNumber, r.bank, r.docUsd, r.ait, r.total]);
+        const ws = window.XLSX.utils.aoa_to_sheet([headers, ...rows]);
         const wb = window.XLSX.utils.book_new();
-        window.XLSX.utils.book_append_sheet(wb, ws, `FY_${aitYear}`);
-        window.XLSX.writeFile(wb, `LC_Traker_AIT_${aitYear}.xlsx`);
-        setShowExportMenu(false);
+        window.XLSX.utils.book_append_sheet(wb, ws, `FY_${selectedTaxYear}`);
+        const buf = window.XLSX.write(wb, { type: "array", bookType: "xlsx" });
+        await saveExportBytes(new Uint8Array(buf), `AIT_FY_${selectedTaxYear}.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel", "xlsx");
       };
 
+      const exportAitWord = async () => {
+        const html = buildWordDocHtml(
+          `LC Traker — AIT Report (FY ${selectedTaxYear})`,
+          `Records: ${aitRows.length}`,
+          ["BE Date", "BE No", "LC Number", "Bank", "Doc USD", "AIT (BDT)", "Total (BDT)"],
+          aitRows.map((r) => [r.beDate, r.beNo, r.lcNumber, r.bank, fmtUSD(r.docUsd), fmtNum(r.ait), fmtNum(r.total)]),
+          ["", "", "", "TOTAL", fmtUSD(aitTotals.docUsd), fmtNum(aitTotals.ait), fmtNum(aitTotals.total)]
+        );
+        await saveExportBytes(new TextEncoder().encode(html), `AIT_FY_${selectedTaxYear}.docx`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word", "docx");
+      };
+
+      const filteredLedger = useMemo(
+        () => (state.ledger || []).filter((r) => ledgerCatFilter === "All" || r.category === ledgerCatFilter),
+        [state.ledger, ledgerCatFilter]
+      );
+
+      // Built-In Read-Only LC Assistant Chatbot
+      const handleAskAssistant = (e) => {
+        e.preventDefault();
+        const q = chatInput.trim();
+        if (!q) return;
+        const ql = q.toLowerCase();
+        let reply = "";
+
+        // 1. Check for specific LC number or last 5 chars
+        const lcHit = (state.lcs || []).find((lc) => {
+          const num = String(lc.lcNumber || "").toLowerCase();
+          return num && (ql.includes(num) || (num.length >= 5 && ql.includes(num.slice(-5))));
+        });
+        const pendingHit = (state.pendingLCs || []).find((lc) => {
+          const num = String(lc.lcNumber || "").toLowerCase();
+          return num && (ql.includes(num) || (num.length >= 5 && ql.includes(num.slice(-5))));
+        });
+
+        if (lcHit || pendingHit) {
+          const lc = lcHit || pendingHit;
+          const acts = (state.activityHistory || []).filter((a) => a.lcNo === lc.lcNumber);
+          const lastAct = acts[0];
+          reply = `LC #${lc.lcNumber} (${lcHit ? "Approved / Main" : "Pending Admin Approval"})\n• Category: ${lc.category}\n• Party: ${lc.customerName || "-"} | Bank: ${lc.bank || "-"}\n• B/E: ${lc.beNo || "Not set"} | AIT: ৳${fmtNum(lc.aitAmount || 0)}\n• ETA: ${lc.eta || "Not set"}\n• Costing Lock: ${lc.confirmedCosting ? `Locked by ${lc.confirmedCosting.confirmedBy} (${lc.confirmedCosting.confirmedAt})` : "Unlocked"}\n• Last Activity: ${lastAct ? `${lastAct.action} by ${lastAct.user} (${lastAct.timestamp})` : "No events yet"}${acts.length > 1 ? `\n• Total Audit Events: ${acts.length}` : ""}`;
+        } else if (ql.includes("pending") || ql.includes("approv") || ql.includes("who")) {
+          reply = `Workflow: Member submits in "2. Input" → saved to Pending Applications (pendingLCs: ${(state.pendingLCs || []).length}) → Admin (sifatz051) clicks Approve or Reject in "6. Members → Approvals". Only Admin can approve, edit saved LCs, or revise locked costing snapshots.`;
+        } else if (ql.includes("search") || ql.includes("enter") || ql.includes("where") || ql.includes("input") || ql.includes("b/e")) {
+          reply = `• Enter new LC: bottom tab "2. Input" (Basic Info → Items & MT → Rates & B/E → PDF & Save).\n• Search LC: bottom tab "1. Search". You can search by full LC number, last 5 characters, or B/E number.\n• Tap any LC card to open its full Touch Audit History.`;
+        } else {
+          reply = `Read-only status summary:\n• Main LCs: ${(state.lcs || []).length}\n• Pending LCs: ${(state.pendingLCs || []).length}\n• Ledger Entries: ${(state.ledger || []).length}\n• Custom Reminders: ${(state.customReminders || []).length}\n• Audit Events: ${(state.activityHistory || []).length}\n\nTry asking: "LC 10352 history", "Who approves pending LCs?", or "Where do I search by B/E?"`;
+        }
+
+        setChatMessages((prev) => [
+          ...prev,
+          { id: "u-" + Date.now(), role: "user", text: q },
+          { id: "b-" + (Date.now() + 1), role: "bot", text: reply },
+        ]);
+        setChatInput("");
+      };
+
+      // LOGIN SCREEN
       if (!state.isLoggedIn) {
         return (
-          <div className="min-h-screen flex items-center justify-center p-4 bg-slate-900">
-            <form onSubmit={handleLogin} className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-xl space-y-4">
-              <div className="text-center">
-                <div className="w-12 h-12 rounded-xl bg-blue-600 text-white font-bold text-xl flex items-center justify-center mx-auto">LC</div>
-                <h1 className="text-lg font-bold mt-2">LC Traker Mobile</h1>
-                <p className="text-xs text-slate-500">Offline-first • Encrypted • Cloud Sync</p>
+          <div className="min-h-screen flex items-center justify-center p-4">
+            <div className="erp-card w-full max-w-sm rounded-3xl p-6 space-y-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 text-[10px] font-bold rounded-full bg-blue-50 text-blue-700 border border-blue-200 mb-1">
+                    MOBILE ERP • OFFLINE-FIRST
+                  </span>
+                  <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">LC Traker</h1>
+                  <p className="text-xs text-slate-500">Costing, AIT, Ledger & Audit Control</p>
+                </div>
+                <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-extrabold text-lg shadow-md">
+                  LC
+                </div>
               </div>
-              <div className="flex gap-2">
+
+              <div className="grid grid-cols-2 gap-2">
                 {["Admin", "Member"].map((r) => (
-                  <button key={r} type="button" onClick={() => { setLoginRole(r); setLoginUser(r === "Admin" ? "sifatz051" : ""); }}
-                    className={`flex-1 py-2 rounded-lg text-xs font-bold ${loginRole === r ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`}>
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => {
+                      setLoginRole(r);
+                      setLoginUser(r === "Admin" ? "sifatz051" : "");
+                      setLoginPass("");
+                      setLoginError("");
+                    }}
+                    className={`py-2.5 rounded-xl text-xs font-bold border transition ${
+                      loginRole === r
+                        ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+                        : "bg-slate-50 text-slate-600 border-slate-200"
+                    }`}
+                  >
                     {r}
                   </button>
                 ))}
               </div>
-              <input value={loginUser} onChange={(e) => setLoginUser(e.target.value)} placeholder="User ID" className="w-full px-3 py-2.5 border rounded-lg text-sm" />
-              <input type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} placeholder="Password" className="w-full px-3 py-2.5 border rounded-lg text-sm" />
-              <button type="submit" className="w-full py-2.5 rounded-lg bg-slate-900 text-white font-bold text-sm">Sign In</button>
-            </form>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setLoginError("");
+                  if (loginRole === "Admin") {
+                    if (loginUser.trim() === "sifatz051" && loginPass.trim() === "131331") {
+                      lastActivityRef.current = Date.now();
+                      setState((prev) => ({ ...prev, isLoggedIn: true, role: "Admin", username: "sifatz051" }));
+                      logActivity("LOGIN", "-", "Admin signed in", { user: "sifatz051", role: "Admin" });
+                    } else {
+                      setLoginError("Invalid Admin ID or Password.");
+                    }
+                  } else {
+                    const mem = (state.members || []).find(
+                      (m) => m.memberId === loginUser.trim() && m.password === loginPass.trim()
+                    );
+                    if (mem) {
+                      lastActivityRef.current = Date.now();
+                      const uName = mem.name || mem.memberId;
+                      setState((prev) => ({ ...prev, isLoggedIn: true, role: "Member", username: uName }));
+                      logActivity("LOGIN", "-", "Member signed in", { user: uName, role: "Member" });
+                    } else {
+                      setLoginError("Invalid Member ID or Password.");
+                    }
+                  }
+                }}
+                className="space-y-3"
+              >
+                {loginError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                    {loginError}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    {loginRole === "Admin" ? "Admin ID" : "Member ID"}
+                  </label>
+                  <PlainInput value={loginUser} onChange={(e) => setLoginUser(e.target.value)} placeholder={loginRole === "Admin" ? "sifatz051" : "Member ID"} />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Password</label>
+                  <input
+                    type="password"
+                    value={loginPass}
+                    onChange={(e) => setLoginPass(e.target.value)}
+                    placeholder="••••••"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md transition"
+                >
+                  Sign In
+                </button>
+              </form>
+            </div>
           </div>
         );
       }
 
+      const navItems = [
+        { id: "Search", short: "Search", num: "1" },
+        { id: "Input", short: "Input", num: "2" },
+        { id: "Costing", short: "Costing", num: "3" },
+        { id: "AIT", short: "AIT", num: "4" },
+        { id: "Ledger", short: "Ledger", num: "5" },
+        { id: "Members", short: "Members", num: "6", badge: (state.pendingLCs || []).length },
+        { id: "Reminders", short: "Alerts", num: "7" },
+      ];
+
       return (
-        <div className="min-h-screen flex flex-col pb-20">
-          {/* Sticky Top Bar + Live Total Summary Strip */}
-          <header className="no-print sticky top-0 z-30 bg-slate-900 text-white shadow">
-            <div className="px-3 py-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold text-sm">LC Traker</span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-600">{state.role}</span>
+        <div className="min-h-screen flex flex-col">
+          {/* Compact Top Header */}
+          <header className="no-print sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200 px-3 py-2.5">
+            <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center font-extrabold text-xs">
+                  LC
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-extrabold text-sm text-slate-900">LC Traker</span>
+                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${state.role === "Admin" ? "bg-blue-50 text-blue-700" : "bg-amber-50 text-amber-700"}`}>
+                      {state.role}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                    <span className={`inline-block w-1.5 h-1.5 rounded-full ${isOnline ? "bg-emerald-500" : "bg-amber-500"}`} />
+                    <span>{isOnline ? "Online" : "Offline"}</span>
+                    {queueCount > 0 && <span className="text-amber-700 font-bold">• {queueCount} queued</span>}
+                  </div>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 text-[11px]">
-                <button type="button" onClick={() => setViewMode((v) => (v === "fit" ? "desktop" : "fit"))} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px]">
-                  {viewMode === "fit" ? "Fit" : "Desktop"}
-                </button>
-                <button type="button" onClick={() => setShowChat((v) => !v)} className="px-2 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">
-                  Chat
-                </button>
-                <span className={`w-2 h-2 rounded-full ${online ? "bg-emerald-400" : "bg-amber-400"}`} />
-              </div>
-            </div>
-            <div className="bg-slate-800 px-3 py-1.5 flex items-center justify-between text-[10px] font-mono border-t border-slate-700 overflow-x-auto gap-3">
-              <span>LC: <b>{form.lcNumber || "—"}</b></span>
-              <span>Mode: <b>{costCat}</b></span>
-              <span>MT: <b>{fmtMT(totalFormMT)}</b></span>
-              <span>Total: <b>৳{fmtBDT(totalCost)}</b></span>
-              <span>/MT: <b>৳{fmtBDT(costPerMT)}</b></span>
-            </div>
-            <div className="bg-white text-slate-700 px-2 py-1 flex gap-1 overflow-x-auto border-b border-slate-200">
-              {(SUB_TABS[tab] || []).map((st) => (
-                <button key={st} type="button" onClick={() => setSubTab(st)} className={`px-2.5 py-1 rounded-md text-[10px] font-bold whitespace-nowrap ${subTab === st ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"}`}>
-                  {st}
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => performLogout("Manual logout")}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold"
+              >
+                Logout
+              </button>
             </div>
           </header>
 
-          {/* Main Content */}
-          <main className="flex-1 p-3 space-y-3 max-w-md w-full mx-auto">
-            {tab === "Search" && (
+          {/* Main Mobile Content */}
+          <main className="flex-1 w-full max-w-3xl mx-auto px-3 pt-3 pb-24 space-y-3">
+            {dbSyncStatus && (
+              <div className="no-print px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold flex items-center justify-between gap-2">
+                <span>{dbSyncStatus}</span>
+                <button type="button" onClick={() => setDbSyncStatus("")} className="font-bold">✕</button>
+              </div>
+            )}
+
+            {/* 1. SEARCH */}
+            {state.activeTab === "Search" && (
               <div className="space-y-3">
-                <input
-                  value={searchQ}
-                  onChange={(e) => setSearchQ(e.target.value)}
-                  placeholder="Full LC / last 5 digits, B/E, Party, Bank..."
-                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm shadow-sm"
+                <SubTabs
+                  tabs={[
+                    { id: "all", label: `All (${(state.lcs || []).length})` },
+                    { id: "inhouse", label: "In-House" },
+                    { id: "outhouse", label: "Out-House" },
+                    { id: "details", label: "Quick Details" },
+                  ]}
+                  active={searchSubTab}
+                  onChange={setSearchSubTab}
                 />
-                {filteredLCs.length === 0 ? (
-                  <div className="bg-white rounded-xl p-6 text-center text-xs text-slate-400 border">No matching LC records yet.</div>
-                ) : (
-                  filteredLCs.map((lc) => (
-                    <div key={lc.id} className="bg-white rounded-xl p-3.5 border shadow-sm space-y-2 text-xs">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <div className="font-bold text-sm font-mono">{lc.lcNumber}</div>
-                          <div className="text-slate-500">{lc.customerName || "—"} • {lc.bank || "—"}</div>
-                        </div>
-                        {lc.confirmedCosting && <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">LOCKED</span>}
-                      </div>
-                      <div className="grid grid-cols-2 gap-1 text-[11px] bg-slate-50 p-2 rounded">
-                        <div>MT: <b className="font-mono">{fmtMT(lc.totalMT)}</b></div>
-                        <div>USD: <b className="font-mono">{fmtUSD(lc.docValue)}</b></div>
-                        <div>B/E: <b>{lc.beNo || "—"}</b></div>
-                        <div>AIT: <b className="font-mono">৳{fmtBDT(lc.aitAmount)}</b></div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button onClick={() => setEditingLC({ ...lc })} className="flex-1 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">Edit</button>
-                        {lc.confirmedCosting && (
-                          <button onClick={() => setPreviewLC(lc)} className="flex-1 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Confirmed Sheet</button>
-                        )}
-                      </div>
+
+                <div className="erp-card rounded-2xl p-3 space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: "all", label: "All Fields" },
+                      { id: "lc", label: "LC No / Last 5" },
+                      { id: "be", label: "B/E No" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSearchBy(opt.id)}
+                        className={`py-1.5 rounded-lg text-[10px] font-bold border ${
+                          searchBy === opt.id ? "bg-blue-600 text-white border-blue-600" : "bg-slate-50 text-slate-600 border-slate-200"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <PlainInput
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search full LC, last 5 chars, B/E, party..."
+                  />
+                </div>
+
+                {searchSubTab === "details" && activeSearchLC ? (
+                  <div className="erp-card rounded-2xl p-4 space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <div className="font-mono font-bold text-slate-900">LC #{activeSearchLC.lcNumber}</div>
+                      <button
+                        type="button"
+                        onClick={() => setAuditTargetLC(activeSearchLC.lcNumber)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-bold"
+                      >
+                        Audit Trail
+                      </button>
                     </div>
-                  ))
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="bg-slate-50 rounded-xl p-2"><div className="text-[10px] text-slate-500">Party</div><div className="font-semibold">{activeSearchLC.customerName || "-"}</div></div>
+                      <div className="bg-slate-50 rounded-xl p-2"><div className="text-[10px] text-slate-500">Bank</div><div className="font-semibold">{activeSearchLC.bank || "-"}</div></div>
+                      <div className="bg-slate-50 rounded-xl p-2"><div className="text-[10px] text-slate-500">B/E No</div><div className="font-mono font-semibold">{activeSearchLC.beNo || "-"}</div></div>
+                      <div className="bg-slate-50 rounded-xl p-2"><div className="text-[10px] text-slate-500">AIT</div><div className="font-mono font-bold text-emerald-700">৳{fmtNum(activeSearchLC.aitAmount)}</div></div>
+                      <div className="bg-slate-50 rounded-xl p-2"><div className="text-[10px] text-slate-500">ETA</div><div className="font-mono">{activeSearchLC.eta || "-"}</div></div>
+                      <div className="bg-slate-50 rounded-xl p-2"><div className="text-[10px] text-slate-500">Costing</div><div className="font-mono font-bold">৳{fmtNum(activeSearchLC.costingData?.totalLandedCost || 0)}</div></div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => openLcPdf(activeSearchLC)} className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]">Open PDF</button>
+                      <button type="button" onClick={() => { setPrintMode("Report"); setPreviewLC(activeSearchLC); }} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold text-[11px]">Print Preview</button>
+                      {state.role === "Admin" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingLCId(activeSearchLC.id);
+                            setInputCategory(activeSearchLC.category || "In-House");
+                            setForm({ ...emptyForm, ...activeSearchLC, items: activeSearchLC.items?.length ? activeSearchLC.items : emptyForm.items });
+                            setState((prev) => ({ ...prev, activeTab: "Input" }));
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-amber-500 text-white font-bold text-[11px]"
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {filteredLCs.length === 0 ? (
+                      <div className="erp-card rounded-2xl p-6 text-center text-xs text-slate-500">
+                        No LCs found. Add one in <b>2. Input</b>.
+                      </div>
+                    ) : (
+                      filteredLCs.map((lc) => {
+                        const tMT = (lc.items || []).reduce((s, x) => s + (parseFloat(x.mt) || 0), 0);
+                        return (
+                          <div
+                            key={lc.id}
+                            onClick={() => { setSelectedSearchLcId(lc.id); setSearchSubTab("details"); }}
+                            className="erp-card rounded-2xl p-3 space-y-1.5 active:scale-[0.99] transition cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-xs text-slate-900">LC #{lc.lcNumber}</span>
+                              <div className="flex items-center gap-1">
+                                {lc.confirmedCosting && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold">LOCKED</span>
+                                )}
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${lc.category === "Out-House" ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"}`}>
+                                  {lc.category}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-600">
+                              <span className="truncate">{lc.customerName || "General Party"}</span>
+                              <span className="font-mono font-semibold">{fmtMT(tMT)} MT</span>
+                            </div>
+                            <div className="flex items-center justify-between text-[10px] pt-1 border-t border-slate-100">
+                              <span className="font-mono text-slate-500">B/E: {lc.beNo || "-"}</span>
+                              <span className="font-mono font-bold text-emerald-700">AIT ৳{fmtNum(lc.aitAmount || 0)}</span>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setAuditTargetLC(lc.lcNumber); }}
+                                className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold"
+                              >
+                                History
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 )}
               </div>
             )}
 
-            {tab === "Input" && (
-              <form onSubmit={handleSaveNewLC} className="bg-white rounded-xl p-4 border shadow-sm space-y-3 text-xs">
-                <h2 className="font-bold text-sm">New LC Entry (Never overwrites existing)</h2>
-                <div className="flex gap-2">
-                  {["In-House", "Out-House"].map((c) => (
-                    <button key={c} type="button" onClick={() => setForm({ ...form, category: c })}
-                      className={`flex-1 py-1.5 rounded-lg font-bold ${form.category === c ? "bg-blue-600 text-white" : "bg-slate-100"}`}>{c}</button>
-                  ))}
-                </div>
-                <input value={form.lcNumber} onChange={(e) => setForm({ ...form, lcNumber: e.target.value })} placeholder="LC Number *" className="w-full px-3 py-2 border rounded-lg font-mono" />
-                <div className="grid grid-cols-2 gap-2">
-                  <input value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} placeholder="Party" className="px-3 py-2 border rounded-lg" />
-                  <input value={form.bank} onChange={(e) => setForm({ ...form, bank: e.target.value })} placeholder="Bank" className="px-3 py-2 border rounded-lg" />
-                  <input type="number" step="any" value={form.lcPrice} onChange={(e) => setForm({ ...form, lcPrice: e.target.value })} placeholder="LC Rate ($)" className="px-3 py-2 border rounded-lg font-mono" />
-                  <input type="number" step="any" value={form.docExRate} onChange={(e) => setForm({ ...form, docExRate: e.target.value })} placeholder="Doc Ex. Rate" className="px-3 py-2 border rounded-lg font-mono" />
-                </div>
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold">Items &amp; MT (.000000)</span>
-                    <button type="button" onClick={() => setForm({ ...form, items: [...form.items, { id: "i-" + Date.now(), itemName: "", size: "23x36", mt: "" }] })} className="px-2 py-1 rounded bg-slate-800 text-white text-[11px]">+ Item</button>
-                  </div>
-                  {form.items.map((it, idx) => (
-                    <div key={it.id} className="flex gap-1.5 items-center">
-                      <input value={it.itemName} onChange={(e) => { const next = [...form.items]; next[idx].itemName = e.target.value; setForm({ ...form, items: next }); }} placeholder="Item / GSM" className="flex-1 px-2 py-1.5 border rounded" />
-                      <input type="number" step="any" value={it.mt} onChange={(e) => { const next = [...form.items]; next[idx].mt = e.target.value; setForm({ ...form, items: next }); }} placeholder="MT" className="w-24 px-2 py-1.5 border rounded font-mono" />
-                      <button type="button" onClick={() => setForm({ ...form, items: form.items.filter((x) => x.id !== it.id) })} className="px-2 py-1 text-rose-600 font-bold">×</button>
-                    </div>
-                  ))}
-                  <div className="text-right font-mono text-[11px] text-slate-600">Total MT: <b>{fmtMT(totalFormMT)}</b></div>
-                </div>
-                <button type="submit" className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-bold">
-                  {state.role === "Admin" ? "Save New LC" : "Submit for Approval"}
-                </button>
-              </form>
-            )}
+            {/* 2. INPUT */}
+            {state.activeTab === "Input" && (
+              <form onSubmit={handleSaveInputLC} className="space-y-3">
+                <SubTabs
+                  tabs={[
+                    { id: "basic", label: "Basic Info" },
+                    { id: "items", label: "Items & MT" },
+                    { id: "rates", label: "Rates & B/E" },
+                    { id: "save", label: "PDF & Save" },
+                  ]}
+                  active={inputSubTab}
+                  onChange={setInputSubTab}
+                />
 
-            {tab === "Costing" && (
-              <div className="bg-white rounded-xl p-4 border shadow-sm space-y-3 text-xs">
-                <div className="flex justify-between items-center">
-                  <h2 className="font-bold text-sm">Costing</h2>
-                  <div className="flex gap-1">
-                    {["In-House", "Out-House"].map((c) => (
-                      <button key={c} onClick={() => setCostCat(c)} className={`px-2.5 py-1 rounded text-[11px] font-bold ${costCat === c ? "bg-slate-900 text-white" : "bg-slate-100"}`}>{c}</button>
+                <div className="erp-card rounded-2xl p-3 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">{editingLCId ? "Edit LC" : "New LC Entry"}</span>
+                  <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
+                    {["In-House", "Out-House"].map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setInputCategory(cat)}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold ${inputCategory === cat ? "bg-blue-600 text-white" : "text-slate-600"}`}
+                      >
+                        {cat}
+                      </button>
                     ))}
                   </div>
                 </div>
-                {costCat === "Out-House" && (
-                  <div className="grid grid-cols-2 gap-2 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
-                    <div>
-                      <label className="text-[10px] font-bold text-amber-900">PROFIT MARGIN (%)</label>
-                      <input type="number" step="any" value={profitMarginPct} onChange={(e) => setProfitMarginPct(e.target.value)} className="w-full px-2 py-1.5 border rounded bg-white font-mono" />
+
+                {inputSubTab === "basic" && (
+                  <div className="erp-card rounded-2xl p-3.5 grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="col-span-2">
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">LC Number *</label>
+                      <PlainInput value={form.lcNumber} onChange={(e) => setForm({ ...form, lcNumber: e.target.value })} placeholder="e.g. 0000108524010352" />
                     </div>
                     <div>
-                      <label className="text-[10px] font-bold text-amber-900">UNCERTAIN (TK)</label>
-                      <input type="number" step="any" value={uncertainTk} onChange={(e) => setUncertainTk(e.target.value)} className="w-full px-2 py-1.5 border rounded bg-white font-mono" />
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">LC Issue Date</label>
+                      <input type="date" value={form.lcIssueDate} onChange={(e) => setForm({ ...form, lcIssueDate: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">PI Number</label>
+                      <PlainInput value={form.piNumber} onChange={(e) => setForm({ ...form, piNumber: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Customer / Party</label>
+                      <PlainInput value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Bank</label>
+                      <PlainInput value={form.bank} onChange={(e) => setForm({ ...form, bank: e.target.value })} placeholder="DBBL, IBBL..." />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Brand</label>
+                      <PlainInput value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">BL Number</label>
+                      <PlainInput value={form.blNumber} onChange={(e) => setForm({ ...form, blNumber: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">ETD</label>
+                      <input type="date" value={form.etd} onChange={(e) => setForm({ ...form, etd: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">ETA</label>
+                      <input type="date" value={form.eta} onChange={(e) => setForm({ ...form, eta: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white" />
                     </div>
                   </div>
                 )}
-                <div className="space-y-1.5">
-                  {landedRows.map((r, i) => (
-                    <div key={r.id} className="flex items-center gap-2">
-                      <span className="flex-1 font-medium">{r.label}</span>
-                      <input type="number" step="any" value={r.amount} onChange={(e) => { const n = [...landedRows]; n[i].amount = parseFloat(e.target.value) || 0; setLandedRows(n); }} className="w-28 px-2 py-1 border rounded text-right font-mono" />
+
+                {inputSubTab === "items" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-800">Items & MT (6 decimals)</span>
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, items: [...p.items, { id: "it-" + Date.now(), itemName: "", size: "23x36", mt: "" }] }))}
+                        className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-bold"
+                      >
+                        + Add
+                      </button>
                     </div>
+                    {form.items.map((row, idx) => (
+                      <div key={row.id} className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold text-slate-500">Item #{idx + 1}</span>
+                          {form.items.length > 1 && (
+                            <button type="button" onClick={() => setForm((p) => ({ ...p, items: p.items.filter((x) => x.id !== row.id) }))} className="text-rose-600 font-bold text-xs">✕</button>
+                          )}
+                        </div>
+                        <PlainInput value={row.itemName} onChange={(e) => setForm((p) => ({ ...p, items: p.items.map((x) => x.id === row.id ? { ...x, itemName: e.target.value } : x) }))} placeholder="150 DD 23x36..." />
+                        <div className="grid grid-cols-2 gap-2">
+                          <PlainInput value={row.size} onChange={(e) => setForm((p) => ({ ...p, items: p.items.map((x) => x.id === row.id ? { ...x, size: e.target.value } : x) }))} placeholder="23x36" />
+                          <PlainInput
+                            inputMode="decimal"
+                            value={row.mt}
+                            onChange={(e) => setForm((p) => ({ ...p, items: p.items.map((x) => x.id === row.id ? { ...x, mt: e.target.value } : x) }))}
+                            onBlur={(e) => setForm((p) => ({ ...p, items: p.items.map((x) => x.id === row.id ? { ...x, mt: fmtMT(e.target.value) } : x) }))}
+                            placeholder="0.000000"
+                            className="font-mono"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-2.5 flex justify-between font-mono font-bold text-blue-900">
+                      <span>Total MT</span>
+                      <span>{fmtMT(totalFormMT)}</span>
+                    </div>
+                  </div>
+                )}
+
+                {inputSubTab === "rates" && (
+                  <div className="erp-card rounded-2xl p-3.5 grid grid-cols-2 gap-2.5 text-xs">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">LC Price ($/MT)</label>
+                      <PlainInput inputMode="decimal" value={form.lcPrice} onChange={(e) => setForm({ ...form, lcPrice: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Doc USD (Auto)</label>
+                      <PlainInput readOnly value={fmtUSD(autoDocValueUsd)} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Doc Ex. Rate</label>
+                      <PlainInput inputMode="decimal" value={form.docExRate} onChange={(e) => setForm({ ...form, docExRate: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">TT (USD)</label>
+                      <PlainInput inputMode="decimal" value={form.ttUsd} onChange={(e) => setForm({ ...form, ttUsd: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">TT Ex. Rate</label>
+                      <PlainInput inputMode="decimal" value={form.ttExRate} onChange={(e) => setForm({ ...form, ttExRate: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">B/E No</label>
+                      <PlainInput value={form.beNo} onChange={(e) => setForm({ ...form, beNo: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">B/E Date</label>
+                      <input type="date" value={form.beDate} onChange={(e) => setForm({ ...form, beDate: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">AIT Amount (BDT)</label>
+                      <PlainInput inputMode="decimal" value={form.aitAmount} onChange={(e) => setForm({ ...form, aitAmount: e.target.value })} className="font-mono" />
+                    </div>
+                    {inputCategory === "Out-House" && (
+                      <>
+                        <div>
+                          <label className="block text-[10px] font-bold text-amber-800 mb-1">Profit (BDT)</label>
+                          <PlainInput inputMode="decimal" value={form.profit} onChange={(e) => setForm({ ...form, profit: e.target.value })} className="font-mono bg-amber-50 border-amber-300" />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-amber-800 mb-1">Uncertain (TK)</label>
+                          <PlainInput inputMode="decimal" value={form.uncertainCost} onChange={(e) => setForm({ ...form, uncertainCost: e.target.value })} className="font-mono bg-amber-50 border-amber-300" />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {inputSubTab === "save" && (
+                  <div className="erp-card rounded-2xl p-4 space-y-3 text-xs">
+                    <div className="font-bold text-slate-800">Attach PDF & Submit</div>
+                    <label className="block w-full text-center py-3 rounded-xl border border-dashed border-blue-400 text-blue-700 font-bold cursor-pointer bg-blue-50/50">
+                      {pdfReading ? "Reading PDF..." : form.pdfName ? `Attached: ${form.pdfName}` : "Choose PDF Document"}
+                      <input
+                        type="file"
+                        accept="application/pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          setPdfReading(true);
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            setForm((p) => ({ ...p, pdfName: f.name, pdfLink: "", pdfDataUrl: String(reader.result || "") }));
+                            setPdfReading(false);
+                          };
+                          reader.onerror = () => setPdfReading(false);
+                          reader.readAsDataURL(f);
+                        }}
+                      />
+                    </label>
+                    <button type="submit" className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-md">
+                      {editingLCId ? "Update LC Record" : state.role === "Admin" ? `Save ${inputCategory} LC & Sync` : "Submit for Admin Approval"}
+                    </button>
+                  </div>
+                )}
+              </form>
+            )}
+
+            {/* 3. COSTING */}
+            {state.activeTab === "Costing" && (
+              <div className="space-y-3">
+                <SubTabs
+                  tabs={[
+                    { id: "params", label: "Params" },
+                    { id: "landed", label: "Landed BDT" },
+                    { id: "pricing", label: "Unit Pricing" },
+                    { id: "cargo", label: "Cargo Qty" },
+                  ]}
+                  active={costSubTab}
+                  onChange={setCostSubTab}
+                />
+
+                <div className="bg-slate-900 text-white rounded-2xl p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[10px] text-slate-300">TOTAL MT: {fmtMT(costMetrics.totalMT)}</div>
+                      <div className="text-base font-extrabold font-mono">৳{fmtNum(costMetrics.grandPerMT, 2)} / MT</div>
+                    </div>
+                    <div className="text-right font-mono">
+                      <div className="text-[10px] text-slate-300">GRAND TOTAL</div>
+                      <div className="text-sm font-bold text-emerald-300">৳{fmtNum(costMetrics.grandTotalCost, 2)}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCostingSplitMode((s) => !s)}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-[10px] font-bold"
+                    >
+                      {costingSplitMode ? "Split Rate" : "Flat Rate"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveCostingToLC}
+                      className="flex-1 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
+                    >
+                      {isCostingLocked ? (state.role === "Admin" ? "Save Revision (Locked)" : "Locked Snapshot") : "Lock & Save Snapshot"}
+                    </button>
+                  </div>
+                </div>
+
+                {costSubTab === "params" && (
+                  <div className="erp-card rounded-2xl p-3.5 grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="col-span-2">
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Load Existing LC</label>
+                      <select
+                        value={selectedLcIdForCosting}
+                        onChange={(e) => handleLoadLcIntoCosting(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+                      >
+                        <option value="">-- Select LC --</option>
+                        {(state.lcs || []).map((l) => (
+                          <option key={l.id} value={l.id}>{l.lcNumber} ({l.category})</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Category</label>
+                      <div className="grid grid-cols-2 gap-1">
+                        {["In-House", "Out-House"].map((c) => (
+                          <button key={c} type="button" onClick={() => setCostingCategory(c)} className={`py-1.5 rounded-lg text-[10px] font-bold border ${costingCategory === c ? "bg-slate-900 text-white" : "bg-slate-50"}`}>{c === "In-House" ? "In" : "Out"}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">LC Rate ($)</label>
+                      <PlainInput inputMode="decimal" value={costParams.lcRate} onChange={(e) => setCostParams({ ...costParams, lcRate: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">PI MT (1)</label>
+                      <PlainInput inputMode="decimal" value={costParams.piMt1} onChange={(e) => setCostParams({ ...costParams, piMt1: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">PI MT (2)</label>
+                      <PlainInput inputMode="decimal" value={costParams.piMt2} onChange={(e) => setCostParams({ ...costParams, piMt2: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Doc Ex. Rate</label>
+                      <PlainInput inputMode="decimal" value={costParams.exRate} onChange={(e) => setCostParams({ ...costParams, exRate: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Total TT ($)</label>
+                      <PlainInput inputMode="decimal" value={costParams.ttUsd} onChange={(e) => setCostParams({ ...costParams, ttUsd: e.target.value })} className="font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">TT Ex. Rate</label>
+                      <PlainInput inputMode="decimal" value={costParams.ttExRate} onChange={(e) => setCostParams({ ...costParams, ttExRate: e.target.value })} className="font-mono" />
+                    </div>
+                    {costingCategory === "Out-House" && (
+                      <>
+                        <div>
+                          <label className="block text-[10px] font-bold text-amber-800 mb-1">Profit Margin (%)</label>
+                          <PlainInput inputMode="decimal" value={costParams.profitMarginPct} onChange={(e) => setCostParams({ ...costParams, profitMarginPct: e.target.value })} className="font-mono bg-amber-50 border-amber-300" />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-amber-800 mb-1">Uncertain (TK)</label>
+                          <PlainInput inputMode="decimal" value={costParams.uncertainTk} onChange={(e) => setCostParams({ ...costParams, uncertainTk: e.target.value })} className="font-mono bg-amber-50 border-amber-300" />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {costSubTab === "landed" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-2 text-xs">
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold">Landed Rows (BDT)</span>
+                      <button type="button" onClick={() => setLandedRows((p) => [...p, { id: "c-" + Date.now(), label: "Misc", amount: "0" }])} className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-bold">+ Add</button>
+                    </div>
+                    {landedRows.map((row) => (
+                      <div key={row.id} className="grid grid-cols-12 gap-1.5 items-center">
+                        <div className="col-span-6"><PlainInput value={row.label} onChange={(e) => setLandedRows((p) => p.map((r) => r.id === row.id ? { ...r, label: e.target.value } : r))} /></div>
+                        <div className="col-span-5"><PlainInput inputMode="decimal" value={row.amount} onChange={(e) => setLandedRows((p) => p.map((r) => r.id === row.id ? { ...r, amount: e.target.value } : r))} className="font-mono text-right" /></div>
+                        <button type="button" onClick={() => setLandedRows((p) => p.filter((r) => r.id !== row.id))} className="col-span-1 text-rose-500 font-bold">×</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {costSubTab === "pricing" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-2.5 text-xs">
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold">Unit Pricing (PKT / Ream)</span>
+                      <button type="button" onClick={() => setPricingItems((p) => [...p, { id: "p-" + Date.now(), gsm: "150", size: "DD", w: "23", l: "36", customUnit: "REAM", mt: "10", millUsd: costParams.lcRate }])} className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[10px] font-bold">+ Add</button>
+                    </div>
+                    {pricingItems.map((it) => {
+                      const factor = calcSizeFactor(it.gsm, it.size, it.w, it.l, it.customUnit || "REAM");
+                      const splitDiff = costingSplitMode ? Math.max(0, (parseFloat(it.millUsd) || 0) - (parseFloat(costParams.lcRate) || 0)) * (parseFloat(costParams.ttExRate) || 125) : 0;
+                      const effPerMT = costMetrics.grandPerMT + splitDiff;
+                      const unitPrice = factor > 0 ? effPerMT / factor : 0;
+                      return (
+                        <div key={it.id} className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2">
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <PlainInput inputMode="decimal" value={it.gsm} onChange={(e) => setPricingItems((p) => p.map((x) => x.id === it.id ? { ...x, gsm: e.target.value } : x))} placeholder="GSM" className="font-mono" />
+                            <select value={it.size} onChange={(e) => setPricingItems((p) => p.map((x) => x.id === it.id ? { ...x, size: e.target.value } : x))} className="px-2 py-1.5 rounded-xl border border-slate-300 bg-white text-[11px]">
+                              <option value="DD">DD 23×36</option>
+                              <option value="DC">DC 20×30</option>
+                              <option value="AC">AC 22×28</option>
+                              <option value="25x37">25×37</option>
+                              <option value="23x35">23×35</option>
+                              <option value="CUSTOM">Custom</option>
+                            </select>
+                            <PlainInput inputMode="decimal" value={it.mt} onChange={(e) => setPricingItems((p) => p.map((x) => x.id === it.id ? { ...x, mt: e.target.value } : x))} placeholder="MT" className="font-mono" />
+                          </div>
+                          {it.size === "CUSTOM" && (
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <PlainInput inputMode="decimal" value={it.w} onChange={(e) => setPricingItems((p) => p.map((x) => x.id === it.id ? { ...x, w: e.target.value } : x))} placeholder="W" />
+                              <PlainInput inputMode="decimal" value={it.l} onChange={(e) => setPricingItems((p) => p.map((x) => x.id === it.id ? { ...x, l: e.target.value } : x))} placeholder="L" />
+                              <select value={it.customUnit} onChange={(e) => setPricingItems((p) => p.map((x) => x.id === it.id ? { ...x, customUnit: e.target.value } : x))} className="px-2 py-1.5 rounded-xl border border-slate-300 bg-white text-[11px]">
+                                <option value="REAM">REAM</option>
+                                <option value="PKT">PKT</option>
+                              </select>
+                            </div>
+                          )}
+                          <div className="flex justify-between font-mono text-[11px] bg-amber-50 rounded-lg px-2.5 py-1.5 border border-amber-200">
+                            <span>Cost/MT: ৳{fmtNum(effPerMT)}</span>
+                            <span className="font-bold text-amber-800">Unit: ৳{fmtNum(unitPrice)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {costSubTab === "cargo" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-2 text-xs">
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold">Cargo Qty (Ream / PKT)</span>
+                      <button type="button" onClick={() => setCargoRows((p) => [...p, { id: "cg-" + Date.now(), mt: "10", gsm: "100", w: "23", l: "36" }])} className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-bold">+ Add</button>
+                    </div>
+                    {cargoRows.map((cg) => {
+                      const mt = parseFloat(cg.mt) || 0, g = parseFloat(cg.gsm) || 0, w = parseFloat(cg.w) || 0, l = parseFloat(cg.l) || 0;
+                      const ok = mt > 0 && g > 0 && w > 0 && l > 0;
+                      const isReam = g >= 80 && g <= 180;
+                      const val = ok ? (3100000 / g / w / l) * (isReam ? 1 : 5) * mt : 0;
+                      return (
+                        <div key={cg.id} className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2">
+                          <div className="grid grid-cols-4 gap-1.5">
+                            <PlainInput inputMode="decimal" value={cg.mt} onChange={(e) => setCargoRows((p) => p.map((x) => x.id === cg.id ? { ...x, mt: e.target.value } : x))} placeholder="MT" />
+                            <PlainInput inputMode="decimal" value={cg.gsm} onChange={(e) => setCargoRows((p) => p.map((x) => x.id === cg.id ? { ...x, gsm: e.target.value } : x))} placeholder="GSM" />
+                            <PlainInput inputMode="decimal" value={cg.w} onChange={(e) => setCargoRows((p) => p.map((x) => x.id === cg.id ? { ...x, w: e.target.value } : x))} placeholder="W" />
+                            <PlainInput inputMode="decimal" value={cg.l} onChange={(e) => setCargoRows((p) => p.map((x) => x.id === cg.id ? { ...x, l: e.target.value } : x))} placeholder="L" />
+                          </div>
+                          <div className="font-mono text-[11px] font-bold text-blue-700">
+                            {isReam ? `Ream: ${fmtNum(val, 4)}` : `PKT: ${fmtNum(val, 4)}`}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 4. AIT */}
+            {state.activeTab === "AIT" && (
+              <div className="space-y-3">
+                <SubTabs
+                  tabs={[
+                    { id: "amount", label: "AIT Amount" },
+                    { id: "costing", label: "Costing Sheet" },
+                    { id: "export", label: "Filters & Export" },
+                  ]}
+                  active={aitSubTab}
+                  onChange={setAitSubTab}
+                />
+
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                  {availableTaxYears.map((ty) => (
+                    <button key={ty} type="button" onClick={() => setSelectedTaxYear(ty)} className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border ${selectedTaxYear === ty ? "bg-blue-600 text-white border-blue-600" : "bg-white text-slate-600 border-slate-200"}`}>
+                      FY {ty}
+                    </button>
                   ))}
                 </div>
-                <div className="bg-slate-900 text-white p-3 rounded-lg flex justify-between font-mono">
-                  <div><div className="text-[10px] text-slate-300">TOTAL</div><div className="font-bold">৳{fmtBDT(totalCost)}</div></div>
-                  <div className="text-right"><div className="text-[10px] text-slate-300">COST/MT</div><div className="font-bold">৳{fmtBDT(costPerMT)}</div></div>
-                </div>
-                <button onClick={handleLockCosting} className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold">Save &amp; Lock Confirmed Costing</button>
-              </div>
-            )}
 
-            {tab === "AIT" && (
-              <div className="bg-white rounded-xl p-4 border shadow-sm space-y-3 text-xs">
-                <div className="flex justify-between items-center">
-                  <h2 className="font-bold text-sm">AIT &amp; Ledger</h2>
-                  <select value={aitYear} onChange={(e) => setAitYear(e.target.value)} className="px-2 py-1 border rounded bg-slate-50 font-semibold">
-                    {["2024-2025", "2025-2026", "2026-2027"].map((y) => <option key={y} value={y}>FY {y}</option>)}
-                  </select>
-                </div>
-                <div className="no-print flex gap-2 relative">
-                  <div className="relative flex-1">
-                    <button onClick={() => { setShowPrintMenu((v) => !v); setShowExportMenu(false); }} className="w-full py-2 rounded-lg bg-slate-800 text-white font-bold">Print ▼</button>
-                    {showPrintMenu && (
-                      <div className="absolute left-0 right-0 mt-1 bg-white border rounded-lg shadow-lg z-40">
-                        <button onClick={() => triggerPrint("portrait")} className="w-full text-left px-3 py-2 hover:bg-slate-100">A4 Portrait</button>
-                        <button onClick={() => triggerPrint("landscape")} className="w-full text-left px-3 py-2 hover:bg-slate-100">A4 Landscape</button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="relative flex-1">
-                    <button onClick={() => { setShowExportMenu((v) => !v); setShowPrintMenu(false); }} className="w-full py-2 rounded-lg bg-emerald-600 text-white font-bold">Export ▼</button>
-                    {showExportMenu && (
-                      <div className="absolute left-0 right-0 mt-1 bg-white border rounded-lg shadow-lg z-40">
-                        <button onClick={exportExcel} className="w-full text-left px-3 py-2 hover:bg-slate-100">Excel (.xlsx)</button>
-                        <button onClick={() => triggerPrint("landscape")} className="w-full text-left px-3 py-2 hover:bg-slate-100">PDF (Print)</button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-[11px]">
-                    <thead className="bg-slate-100">
-                      <tr><th className="p-1.5 border text-left">LC</th><th className="p-1.5 border text-right">MT</th><th className="p-1.5 border text-right">AIT</th></tr>
-                    </thead>
-                    <tbody>
-                      {aitRows.map((l) => (
-                        <tr key={l.id}><td className="p-1.5 border font-mono">{l.lcNumber}</td><td className="p-1.5 border text-right font-mono">{fmtMT(l.totalMT)}</td><td className="p-1.5 border text-right font-mono">৳{fmtBDT(l.aitAmount)}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {tab === "Admin" || tab === "Members" ? (
-              <div className="space-y-3 text-xs">
-                <div className="bg-white rounded-xl p-4 border shadow-sm space-y-2">
-                  <div className="flex justify-between items-center">
-                    <h2 className="font-bold text-sm">Members &amp; Admin ({state.role}) — {subTab}</h2>
-                    <button onClick={() => setState((p) => ({ ...p, isLoggedIn: false }))} className="px-2.5 py-1 rounded bg-rose-600 text-white font-bold">Logout</button>
-                  </div>
-                  {state.role === "Admin" && subTab === "Endpoints" && (
-                    <div className="space-y-2">
-                      <label className="block font-semibold text-slate-600">Google Spreadsheet URL</label>
-                      <input value={state.sheetUrl} onChange={(e) => setState((p) => ({ ...p, sheetUrl: e.target.value }))} className="w-full px-2.5 py-1.5 border rounded font-mono text-[10px]" />
-                      <label className="block font-semibold text-slate-600">Google Drive Folder URL</label>
-                      <input value={state.driveFolderUrl} onChange={(e) => setState((p) => ({ ...p, driveFolderUrl: e.target.value }))} className="w-full px-2.5 py-1.5 border rounded font-mono text-[10px]" />
-                      <label className="block font-semibold text-slate-600">Apps Script URL</label>
-                      <input value={state.appsScriptUrl} onChange={(e) => setState((p) => ({ ...p, appsScriptUrl: e.target.value }))} className="w-full px-2.5 py-1.5 border rounded font-mono text-[10px]" />
+                {aitSubTab === "export" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-2.5 text-xs">
+                    <PlainInput value={aitSearch} onChange={(e) => setAitSearch(e.target.value)} placeholder="Filter LC No, B/E, Bank..." />
+                    <div className="grid grid-cols-2 gap-2">
+                      <button type="button" onClick={() => triggerPrint("portrait")} className="py-2 rounded-xl bg-slate-900 text-white font-bold">Print Portrait</button>
+                      <button type="button" onClick={() => triggerPrint("landscape")} className="py-2 rounded-xl bg-indigo-600 text-white font-bold">Print Landscape</button>
+                      <button type="button" onClick={exportAitExcel} className="py-2 rounded-xl bg-emerald-600 text-white font-bold">Export .xlsx</button>
+                      <button type="button" onClick={exportAitWord} className="py-2 rounded-xl bg-blue-600 text-white font-bold">Export .docx</button>
                     </div>
-                  )}
-                  {state.role === "Admin" && subTab === "Vault & Watermark" && (
-                    <div className="space-y-2">
-                      <label className="block font-semibold text-slate-600">Vault Key</label>
-                      <div className="flex gap-1.5">
-                        <input type={showVaultKey ? "text" : "password"} value={vaultKey} onChange={(e) => setVaultKey(e.target.value)} className="flex-1 px-2.5 py-1.5 border rounded font-mono" />
-                        <button onClick={() => setShowVaultKey((v) => !v)} className="px-2.5 py-1.5 rounded bg-slate-100 border">{showVaultKey ? "Hide" : "Show"}</button>
-                      </div>
-                      <label className="block font-semibold text-slate-600 mt-2">Watermark Text</label>
-                      <input value={state.watermark?.text || ""} onChange={(e) => setState((p) => ({ ...p, watermark: { ...p.watermark, text: e.target.value } }))} className="w-full px-2.5 py-1.5 border rounded" />
-                    </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                {subTab === "Approvals & Users" && (
-                  <div className="bg-white rounded-xl p-4 border shadow-sm space-y-2">
-                    <h3 className="font-bold">Pending Approvals ({(state.pendingLCs || []).length})</h3>
-                    {(state.pendingLCs || []).length === 0 ? (
-                      <div className="text-slate-400">No pending submissions.</div>
-                    ) : (
-                      (state.pendingLCs || []).map((p) => (
-                        <div key={p.id} className="p-2 bg-slate-50 rounded border flex justify-between items-center">
-                          <span className="font-mono">{p.lcNumber}</span>
-                          {state.role === "Admin" && (
-                            <div className="flex gap-1">
-                              <button onClick={() => requestPasswordGate(`Approve ${p.lcNumber}`, () => { setState((s) => ({ ...s, lcs: [p, ...s.lcs], pendingLCs: s.pendingLCs.filter((x) => x.id !== p.id) })); logActivity("APPROVED", p.lcNumber, "Approved pending LC"); })} className="px-2 py-1 rounded bg-emerald-600 text-white font-bold">Approve</button>
-                              <button onClick={() => requestPasswordGate(`Reject ${p.lcNumber}`, () => setState((s) => ({ ...s, pendingLCs: s.pendingLCs.filter((x) => x.id !== p.id) })))} className="px-2 py-1 rounded bg-rose-600 text-white font-bold">Reject</button>
+                {aitSubTab !== "export" && (
+                  <div className="erp-card rounded-2xl overflow-hidden">
+                    <div className="bg-slate-50 px-3 py-2 border-b border-slate-200 flex justify-between text-xs font-bold">
+                      <span>FY {selectedTaxYear} (July 1 – June 30)</span>
+                      <span className="font-mono text-emerald-700">AIT ৳{fmtNum(aitTotals.ait)}</span>
+                    </div>
+                    <div className="divide-y divide-slate-100 text-xs">
+                      {aitRows.length === 0 ? (
+                        <div className="p-5 text-center text-slate-500">No AIT records for FY {selectedTaxYear}.</div>
+                      ) : (
+                        aitRows.map((r) => (
+                          <div key={r.id} onClick={() => setAuditTargetLC(r.lcNumber)} className="p-3 space-y-1 cursor-pointer hover:bg-slate-50">
+                            <div className="flex justify-between font-mono font-bold">
+                              <span>{r.lcNumber}</span>
+                              <span className="text-emerald-700">৳{fmtNum(aitSubTab === "costing" ? r.total : r.ait)}</span>
                             </div>
+                            <div className="flex justify-between text-[11px] text-slate-500">
+                              <span>B/E: {r.beNo} • {r.beDate}</span>
+                              <span>{r.bank}</span>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 5. LEDGER */}
+            {state.activeTab === "Ledger" && (
+              <div className="space-y-3">
+                <SubTabs
+                  tabs={[
+                    { id: "statement", label: "Statement" },
+                    { id: "add", label: "Add Entry" },
+                    { id: "summary", label: "Summary" },
+                  ]}
+                  active={ledgerSubTab}
+                  onChange={setLedgerSubTab}
+                />
+
+                {ledgerSubTab === "summary" && (() => {
+                  const debit = filteredLedger.reduce((s, r) => s + (parseFloat(r.debit) || 0), 0);
+                  const credit = filteredLedger.reduce((s, r) => s + (parseFloat(r.credit) || 0), 0);
+                  return (
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="erp-card rounded-2xl p-3"><div className="text-[10px] text-slate-500">Debit</div><div className="font-mono font-bold text-xs text-rose-700">৳{fmtNum(debit)}</div></div>
+                      <div className="erp-card rounded-2xl p-3"><div className="text-[10px] text-slate-500">Credit</div><div className="font-mono font-bold text-xs text-emerald-700">৳{fmtNum(credit)}</div></div>
+                      <div className="erp-card rounded-2xl p-3"><div className="text-[10px] text-slate-500">Balance</div><div className="font-mono font-bold text-xs text-slate-900">৳{fmtNum(debit - credit)}</div></div>
+                    </div>
+                  );
+                })()}
+
+                {ledgerSubTab === "add" && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newLedgerEntry.party.trim()) return;
+                      setState((prev) => ({
+                        ...prev,
+                        ledger: [
+                          { id: "ld-" + Date.now(), ...newLedgerEntry, debit: parseFloat(newLedgerEntry.debit) || 0, credit: parseFloat(newLedgerEntry.credit) || 0 },
+                          ...(prev.ledger || []),
+                        ],
+                      }));
+                      logActivity("LEDGER_ENTRY", newLedgerEntry.lcNo || "-", `${newLedgerEntry.type} for ${newLedgerEntry.party}`);
+                      setNewLedgerEntry({ ...newLedgerEntry, party: "", lcNo: "", debit: "0", credit: "0", note: "" });
+                      setLedgerSubTab("statement");
+                    }}
+                    className="erp-card rounded-2xl p-3.5 grid grid-cols-2 gap-2.5 text-xs"
+                  >
+                    <input type="date" value={newLedgerEntry.date} onChange={(e) => setNewLedgerEntry({ ...newLedgerEntry, date: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 bg-white" />
+                    <PlainInput value={newLedgerEntry.party} onChange={(e) => setNewLedgerEntry({ ...newLedgerEntry, party: e.target.value })} placeholder="Party Name *" />
+                    <PlainInput value={newLedgerEntry.lcNo} onChange={(e) => setNewLedgerEntry({ ...newLedgerEntry, lcNo: e.target.value })} placeholder="LC No" />
+                    <select value={newLedgerEntry.category} onChange={(e) => setNewLedgerEntry({ ...newLedgerEntry, category: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 bg-white">
+                      <option value="Inhouse">Inhouse</option>
+                      <option value="Outhouse">Outhouse</option>
+                      <option value="Custom">Custom</option>
+                    </select>
+                    <PlainInput inputMode="decimal" value={newLedgerEntry.debit} onChange={(e) => setNewLedgerEntry({ ...newLedgerEntry, debit: e.target.value })} placeholder="Debit" className="font-mono" />
+                    <PlainInput inputMode="decimal" value={newLedgerEntry.credit} onChange={(e) => setNewLedgerEntry({ ...newLedgerEntry, credit: e.target.value })} placeholder="Credit" className="font-mono" />
+                    <button type="submit" className="col-span-2 py-2.5 rounded-xl bg-emerald-600 text-white font-bold">+ Add Ledger Entry</button>
+                  </form>
+                )}
+
+                {ledgerSubTab === "statement" && (
+                  <div className="space-y-2">
+                    <div className="flex gap-1.5">
+                      {["All", "Inhouse", "Outhouse", "Custom"].map((c) => (
+                        <button key={c} type="button" onClick={() => setLedgerCatFilter(c)} className={`px-3 py-1 rounded-lg text-[10px] font-bold border ${ledgerCatFilter === c ? "bg-slate-900 text-white" : "bg-white text-slate-600 border-slate-200"}`}>{c}</button>
+                      ))}
+                    </div>
+                    <div className="erp-card rounded-2xl divide-y divide-slate-100 text-xs">
+                      {filteredLedger.length === 0 ? (
+                        <div className="p-5 text-center text-slate-500">No ledger entries yet.</div>
+                      ) : (
+                        filteredLedger.map((r) => (
+                          <div key={r.id} onClick={() => r.lcNo && setAuditTargetLC(r.lcNo)} className="p-3 space-y-1 cursor-pointer hover:bg-slate-50">
+                            <div className="flex justify-between font-semibold">
+                              <span>{r.party}</span>
+                              <span className="font-mono text-[11px]">{r.date}</span>
+                            </div>
+                            <div className="flex justify-between text-[11px] font-mono">
+                              <span className="text-slate-500">{r.lcNo || r.category}</span>
+                              <span className="text-rose-700">Dr {fmtNum(r.debit)}</span>
+                              <span className="text-emerald-700">Cr {fmtNum(r.credit)}</span>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 6. MEMBERS */}
+            {state.activeTab === "Members" && (
+              <div className="space-y-3">
+                <SubTabs
+                  tabs={[
+                    { id: "approvals", label: `Approvals (${(state.pendingLCs || []).length})` },
+                    { id: "members", label: "Members" },
+                    { id: "cloud", label: "Cloud & Watermark" },
+                    { id: "audit", label: "Audit Log" },
+                  ]}
+                  active={membersSubTab}
+                  onChange={setMembersSubTab}
+                />
+
+                {membersSubTab === "approvals" && (
+                  <div className="space-y-2">
+                    {(state.pendingLCs || []).length === 0 ? (
+                      <div className="erp-card rounded-2xl p-5 text-center text-xs text-slate-500">No pending LC applications.</div>
+                    ) : (
+                      (state.pendingLCs || []).map((plc) => (
+                        <div key={plc.id} className="erp-card rounded-2xl p-3.5 space-y-2 text-xs">
+                          <div className="flex justify-between font-mono font-bold">
+                            <span>LC #{plc.lcNumber}</span>
+                            <span className="text-blue-700">{plc.submittedBy}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">{plc.category} • {plc.customerName || "-"} • {plc.submittedAt}</div>
+                          {state.role === "Admin" ? (
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const { submittedBy, submittedAt, ...clean } = plc;
+                                  setState((prev) => ({
+                                    ...prev,
+                                    lcs: [clean, ...(prev.lcs || [])],
+                                    pendingLCs: (prev.pendingLCs || []).filter((x) => x.id !== plc.id),
+                                  }));
+                                  logActivity("LC_APPROVED", plc.lcNumber, `Approved submission from ${plc.submittedBy}`);
+                                }}
+                                className="py-1.5 rounded-xl bg-emerald-600 text-white font-bold"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setState((prev) => ({
+                                    ...prev,
+                                    pendingLCs: (prev.pendingLCs || []).filter((x) => x.id !== plc.id),
+                                  }));
+                                  logActivity("LC_REJECTED", plc.lcNumber, `Rejected submission from ${plc.submittedBy}`);
+                                }}
+                                className="py-1.5 rounded-xl bg-rose-100 text-rose-700 font-bold"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">Pending Admin Approval</span>
                           )}
                         </div>
                       ))
@@ -644,179 +2052,314 @@
                   </div>
                 )}
 
-                {subTab === "Audit Log" && (
-                  <div className="bg-white rounded-xl p-4 border shadow-sm space-y-1.5">
-                    <h3 className="font-bold">Activity &amp; Audit History ({(state.activityHistory || []).length})</h3>
-                    {(state.activityHistory || []).length === 0 ? (
-                      <div className="text-slate-400">No activity recorded yet.</div>
+                {membersSubTab === "members" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-3 text-xs">
+                    {state.role === "Admin" ? (
+                      <>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!newMember.memberId.trim() || !newMember.password.trim()) return;
+                            setState((prev) => ({
+                              ...prev,
+                              members: [...(prev.members || []), { id: "m-" + Date.now(), ...newMember, createdAt: new Date().toISOString().slice(0, 10) }],
+                            }));
+                            logActivity("MEMBER_CREATED", "-", `Created member ${newMember.memberId}`);
+                            setNewMember({ name: "", memberId: "", password: "" });
+                          }}
+                          className="space-y-2"
+                        >
+                          <PlainInput value={newMember.name} onChange={(e) => setNewMember({ ...newMember, name: e.target.value })} placeholder="Member Name" />
+                          <div className="grid grid-cols-2 gap-2">
+                            <PlainInput value={newMember.memberId} onChange={(e) => setNewMember({ ...newMember, memberId: e.target.value })} placeholder="Member ID *" />
+                            <PlainInput value={newMember.password} onChange={(e) => setNewMember({ ...newMember, password: e.target.value })} placeholder="Password *" />
+                          </div>
+                          <button type="submit" className="w-full py-2 rounded-xl bg-blue-600 text-white font-bold">+ Create Member</button>
+                        </form>
+                        <div className="divide-y divide-slate-100">
+                          {(state.members || []).map((m) => (
+                            <div key={m.id} className="py-2 flex justify-between items-center">
+                              <div><div className="font-bold">{m.name}</div><div className="font-mono text-[10px] text-slate-500">{m.memberId} • {m.password}</div></div>
+                              <button type="button" onClick={() => setState((p) => ({ ...p, members: p.members.filter((x) => x.id !== m.id) }))} className="text-rose-600 font-bold text-[11px]">Remove</button>
+                            </div>
+                          ))}
+                        </div>
+                      </>
                     ) : (
-                      (state.activityHistory || []).slice(0, 30).map((a) => (
-                        <div key={a.id} className="text-[11px] border-b pb-1">
-                          <b>{a.action}</b> • {a.user} • <span className="font-mono">{a.lcNo}</span> • <span className="text-slate-500">{a.summary}</span>
+                      <div className="text-slate-500 text-center py-4">Admin-only section.</div>
+                    )}
+                  </div>
+                )}
+
+                {membersSubTab === "cloud" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-2.5 text-xs">
+                    {state.role === "Admin" ? (
+                      <>
+                        <div><label className="text-[10px] font-bold text-slate-600">Google Sheets URL</label><PlainInput value={state.sheetUrl} onChange={(e) => setState((p) => ({ ...p, sheetUrl: e.target.value }))} /></div>
+                        <div><label className="text-[10px] font-bold text-slate-600">Drive Folder URL</label><PlainInput value={state.driveFolderUrl} onChange={(e) => setState((p) => ({ ...p, driveFolderUrl: e.target.value }))} /></div>
+                        <div><label className="text-[10px] font-bold text-slate-600">AppSheet DB URL</label><PlainInput value={state.appSheetDbUrl} onChange={(e) => setState((p) => ({ ...p, appSheetDbUrl: e.target.value }))} /></div>
+                        <div><label className="text-[10px] font-bold text-slate-600">Apps Script Web App URL</label><PlainInput value={state.appsScriptUrl} onChange={(e) => setState((p) => ({ ...p, appsScriptUrl: e.target.value }))} /></div>
+                        <div><label className="text-[10px] font-bold text-slate-600">Watermark Text</label><PlainInput value={state.watermark?.text || ""} onChange={(e) => setState((p) => ({ ...p, watermark: { ...(p.watermark || {}), text: e.target.value } }))} /></div>
+                        <button type="button" onClick={() => { logActivity("CLOUD_CONFIG", "-", "Saved cloud & watermark config"); setDbSyncStatus("Cloud config saved ✓"); }} className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold">Save Cloud Settings</button>
+                      </>
+                    ) : (
+                      <div className="text-slate-500 text-center py-4">Admin-only cloud settings.</div>
+                    )}
+                  </div>
+                )}
+
+                {membersSubTab === "audit" && (
+                  <div className="erp-card rounded-2xl divide-y divide-slate-100 text-xs max-h-[60vh] overflow-y-auto">
+                    {(state.activityHistory || []).length === 0 ? (
+                      <div className="p-5 text-center text-slate-500">No audit history yet.</div>
+                    ) : (
+                      (state.activityHistory || []).map((a) => (
+                        <div key={a.id} onClick={() => a.lcNo && a.lcNo !== "-" && setAuditTargetLC(a.lcNo)} className="p-3 space-y-0.5 cursor-pointer hover:bg-slate-50">
+                          <div className="flex justify-between font-bold">
+                            <span className="font-mono text-[10px] text-blue-700">{a.action}</span>
+                            <span className="font-mono text-[10px] text-slate-400">{a.timestamp}</span>
+                          </div>
+                          <div className="text-[11px]">{a.user} ({a.role}) • LC: <span className="font-mono">{a.lcNo}</span></div>
+                          <div className="text-[10px] text-slate-500">{a.summary}</div>
                         </div>
                       ))
                     )}
                   </div>
                 )}
               </div>
-            ) : null}
-
-            {tab === "Ledger" && (
-              <div className="bg-white rounded-xl p-4 border shadow-sm space-y-3 text-xs">
-                <h2 className="font-bold text-sm">Ledger — {subTab}</h2>
-                {subTab === "Filters" && (
-                  <select value={ledgerFilter} onChange={(e) => setLedgerFilter(e.target.value)} className="w-full px-3 py-2 border rounded-lg bg-slate-50 font-semibold">
-                    <option value="All">All Parties</option>
-                    <option value="Inhouse">Inhouse</option>
-                    <option value="Outhouse">Outhouse</option>
-                    <option value="Custom">Custom</option>
-                  </select>
-                )}
-                {subTab === "Print/Export" && (
-                  <div className="flex gap-2">
-                    <button onClick={() => triggerPrint("portrait")} className="flex-1 py-2 rounded-lg bg-slate-800 text-white font-bold">Print Portrait</button>
-                    <button onClick={() => triggerPrint("landscape")} className="flex-1 py-2 rounded-lg bg-slate-900 text-white font-bold">Print Landscape</button>
-                    <button onClick={exportExcel} className="flex-1 py-2 rounded-lg bg-emerald-600 text-white font-bold">Excel</button>
-                  </div>
-                )}
-                {subTab === "Ledger Table" && (
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-[11px]">
-                      <thead className="bg-slate-100">
-                        <tr><th className="p-1.5 border text-left">LC / Party</th><th className="p-1.5 border text-right">Debit</th><th className="p-1.5 border text-right">Credit</th></tr>
-                      </thead>
-                      <tbody>
-                        {(state.ledger || []).length === 0 ? (
-                          <tr><td colSpan={3} className="p-3 text-center text-slate-400">No ledger rows yet.</td></tr>
-                        ) : (
-                          (state.ledger || []).map((r) => (
-                            <tr key={r.id}><td className="p-1.5 border">{r.lcNo || r.party}</td><td className="p-1.5 border text-right font-mono">৳{fmtBDT(r.debit)}</td><td className="p-1.5 border text-right font-mono">৳{fmtBDT(r.credit)}</td></tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
             )}
 
-            {tab === "Reminders" && (
-              <div className="bg-white rounded-xl p-4 border shadow-sm space-y-2 text-xs">
-                <h2 className="font-bold text-sm">Reminders</h2>
-                <div className="text-slate-500">All upcoming LC follow-ups and pending approvals will appear here.</div>
-                <div className="p-2 bg-slate-50 rounded border">Pending Approvals: <b>{(state.pendingLCs || []).length}</b></div>
+            {/* 7. REMINDERS */}
+            {state.activeTab === "Reminders" && (
+              <div className="space-y-3">
+                <SubTabs
+                  tabs={[
+                    { id: "auto", label: "Auto Alerts" },
+                    { id: "custom", label: "Custom" },
+                    { id: "settings", label: "Idle & Sync" },
+                  ]}
+                  active={remSubTab}
+                  onChange={setRemSubTab}
+                />
+
+                {remSubTab === "auto" && (() => {
+                  const today = new Date(); today.setHours(0, 0, 0, 0);
+                  const alerts = [];
+                  (state.lcs || []).forEach((lc) => {
+                    if (!lc.eta) return;
+                    const eta = new Date(lc.eta); eta.setHours(0, 0, 0, 0);
+                    const diff = Math.round((eta - today) / 86400000);
+                    if (diff <= 1 && diff >= -7) {
+                      alerts.push({ id: "eta-" + lc.id, lcNo: lc.lcNumber, label: `Bank Doc Release (ETA: ${lc.eta})` });
+                    }
+                  });
+                  return (
+                    <div className="space-y-2">
+                      {alerts.length === 0 ? (
+                        <div className="erp-card rounded-2xl p-5 text-center text-xs text-slate-500">No urgent ETA alerts.</div>
+                      ) : (
+                        alerts.map((al) => (
+                          <div key={al.id} onClick={() => setAuditTargetLC(al.lcNo)} className="erp-card rounded-2xl p-3 border-l-4 border-l-amber-500 text-xs cursor-pointer">
+                            <div className="font-mono font-bold">LC #{al.lcNo}</div>
+                            <div className="text-slate-600">{al.label}</div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {remSubTab === "custom" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-3 text-xs">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newReminder.title.trim()) return;
+                        setState((p) => ({
+                          ...p,
+                          customReminders: [{ id: "cr-" + Date.now(), ...newReminder, done: false }, ...(p.customReminders || [])],
+                        }));
+                        setNewReminder({ title: "", lcNo: "", dueDate: "", note: "" });
+                      }}
+                      className="space-y-2"
+                    >
+                      <PlainInput value={newReminder.title} onChange={(e) => setNewReminder({ ...newReminder, title: e.target.value })} placeholder="Reminder title *" />
+                      <div className="grid grid-cols-2 gap-2">
+                        <PlainInput value={newReminder.lcNo} onChange={(e) => setNewReminder({ ...newReminder, lcNo: e.target.value })} placeholder="LC No (optional)" />
+                        <input type="date" value={newReminder.dueDate} onChange={(e) => setNewReminder({ ...newReminder, dueDate: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 bg-white" />
+                      </div>
+                      <button type="submit" className="w-full py-2 rounded-xl bg-blue-600 text-white font-bold">+ Add Reminder</button>
+                    </form>
+                    <div className="divide-y divide-slate-100">
+                      {(state.customReminders || []).map((cr) => (
+                        <div key={cr.id} className="py-2 flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-2">
+                            <input type="checkbox" checked={!!cr.done} onChange={() => setState((p) => ({ ...p, customReminders: p.customReminders.map((x) => x.id === cr.id ? { ...x, done: !x.done } : x) }))} />
+                            <span className={cr.done ? "line-through text-slate-400" : "font-semibold"}>{cr.title}</span>
+                          </label>
+                          <button type="button" onClick={() => setState((p) => ({ ...p, customReminders: p.customReminders.filter((x) => x.id !== cr.id) }))} className="text-rose-600 font-bold">×</button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {remSubTab === "settings" && (
+                  <div className="erp-card rounded-2xl p-3.5 space-y-3 text-xs">
+                    <div>
+                      <div className="font-bold text-slate-800 mb-1.5">Idle Auto-Logout Timeout</div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[5, 7, 10, 15].map((min) => (
+                          <button
+                            key={min}
+                            type="button"
+                            onClick={() => setState((p) => ({ ...p, idleTimeoutMin: min }))}
+                            className={`py-2 rounded-xl font-bold border ${Number(state.idleTimeoutMin) === min ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-600 border-slate-200"}`}
+                          >
+                            {min}m
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <button type="button" onClick={flushOfflineQueue} className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold">
+                      Flush Offline Queue ({queueCount})
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </main>
 
-          {/* Bottom Navigation Bar */}
-          <nav className="no-print fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex justify-around py-1.5 z-30 overflow-x-auto">
-            {["Search", "Input", "Costing", "AIT", "Ledger", "Members", "Reminders"].map((t) => (
-              <button key={t} onClick={() => switchModule(t)} className={`px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap ${tab === t ? "bg-blue-600 text-white" : "text-slate-600"}`}>
-                {t}
-              </button>
-            ))}
+          {/* Fixed Bottom Mobile Navigation */}
+          <nav className="no-print fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe">
+            <div className="max-w-3xl mx-auto grid grid-cols-7 px-1 pt-1.5 pb-1">
+              {navItems.map((tab) => {
+                const active = state.activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setState((p) => ({ ...p, activeTab: tab.id }))}
+                    className={`relative flex flex-col items-center justify-center py-1 rounded-xl transition ${active ? "text-blue-600 bg-blue-50/70" : "text-slate-500"}`}
+                  >
+                    <span className="text-[11px] font-extrabold leading-none">{tab.num}</span>
+                    <span className="text-[9px] font-bold mt-0.5 truncate max-w-full">{tab.short}</span>
+                    {tab.badge > 0 && (
+                      <span className="absolute -top-0.5 right-1 px-1 rounded-full bg-rose-600 text-white text-[8px] font-bold">
+                        {tab.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </nav>
 
-          {/* Command Chatbot Drawer */}
-          {showChat && (
-            <div className="no-print fixed inset-x-0 bottom-12 bg-white border-t-2 border-indigo-600 shadow-2xl z-40 max-h-[60vh] flex flex-col">
-              <div className="px-3 py-2 bg-indigo-600 text-white flex justify-between items-center text-xs font-bold">
-                <span>Command Chatbot (Bangla / English)</span>
-                <button type="button" onClick={() => setShowChat(false)}>×</button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
-                {chatLog.map((m, i) => (
-                  <div key={i} className={`p-2 rounded-lg ${m.role === "user" ? "bg-blue-50 text-blue-900 ml-6" : "bg-slate-100 text-slate-800 mr-6"}`}>
-                    {m.text}
+          {/* Floating LC Assistant Chatbot Button */}
+          <button
+            type="button"
+            onClick={() => setShowAssistant(true)}
+            className="no-print fixed right-4 bottom-20 z-40 w-12 h-12 rounded-full bg-slate-900 text-white shadow-xl flex items-center justify-center text-xs font-extrabold border-2 border-white"
+            title="LC Assistant"
+          >
+            AI
+          </button>
+
+          {/* Assistant Drawer */}
+          {showAssistant && (
+            <div className="no-print fixed inset-0 z-50 bg-slate-900/50 flex items-end justify-center p-2">
+              <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[75vh]">
+                <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+                  <div>
+                    <div className="font-bold text-sm">LC Assistant (Read-Only)</div>
+                    <div className="text-[10px] text-slate-300">Search, Workflow & LC Audit Queries</div>
                   </div>
-                ))}
-                {chatPreview && (
-                  <div className="p-2.5 rounded-lg border-2 border-amber-400 bg-amber-50 space-y-1.5">
-                    <div className="font-bold text-amber-900">Dry-Run Preview</div>
-                    {chatPreview.changes.map((c, idx) => (
-                      <div key={idx} className="font-mono text-[11px]">{c.target}: <b>{c.field}</b> → <b>{c.value}</b></div>
-                    ))}
-                    <div className="flex gap-2 pt-1">
-                      <button type="button" onClick={applyChatPreview} className="flex-1 py-1.5 rounded bg-emerald-600 text-white font-bold">Apply &amp; Save</button>
-                      <button type="button" onClick={() => setChatPreview(null)} className="px-3 py-1.5 rounded bg-slate-200 font-bold">Cancel</button>
+                  <button type="button" onClick={() => setShowAssistant(false)} className="px-2 py-1 rounded-lg bg-slate-800 text-xs font-bold">✕</button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
+                  {chatMessages.map((m) => (
+                    <div key={m.id} className={`p-2.5 rounded-2xl whitespace-pre-line ${m.role === "user" ? "bg-blue-600 text-white ml-8" : "bg-slate-100 text-slate-800 mr-6"}`}>
+                      {m.text}
                     </div>
-                  </div>
-                )}
-              </div>
-              <form onSubmit={(e) => {
-                e.preventDefault();
-                if (!chatInput.trim()) return;
-                setChatLog((l) => [...l, { role: "user", text: chatInput }]);
-                const parsed = parseChatCommand(chatInput);
-                if (parsed) setChatPreview(parsed);
-                else setChatLog((l) => [...l, { role: "bot", text: "Try: 'lc 10352', 'margin 5', 'uncertain 15000', 'bank DBBL', 'mt 24.5'" }]);
-                setChatInput("");
-              }} className="p-2 border-t flex gap-1.5">
-                <input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Type command..." className="flex-1 px-2.5 py-1.5 border rounded-lg text-xs" />
-                <button type="submit" className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold text-xs">Send</button>
-              </form>
-            </div>
-          )}
-
-          {/* Mandatory Password Verification Gate */}
-          {pwdGate && (
-            <div className="no-print fixed inset-0 bg-slate-900/70 flex items-center justify-center p-4 z-50">
-              <form onSubmit={confirmPasswordGate} className="bg-white rounded-2xl p-4 w-full max-w-sm space-y-3 text-xs shadow-2xl">
-                <h3 className="font-bold text-sm">Verify Password ({state.username})</h3>
-                <p className="text-slate-500">Required before: <b>{pwdGate.label}</b></p>
-                <div className="flex gap-1.5">
-                  <input type={pwdShow ? "text" : "password"} value={pwdInput} onChange={(e) => setPwdInput(e.target.value)} placeholder="Re-enter password" className="flex-1 px-3 py-2 border rounded-lg" autoFocus />
-                  <button type="button" onClick={() => setPwdShow((v) => !v)} className="px-2.5 py-2 rounded-lg bg-slate-100 border font-semibold">{pwdShow ? "Hide" : "Show"}</button>
+                  ))}
                 </div>
-                {pwdError && <div className="text-rose-600 font-semibold">{pwdError}</div>}
-                <div className="flex gap-2">
-                  <button type="submit" className="flex-1 py-2 rounded-lg bg-blue-600 text-white font-bold">Verify &amp; Continue</button>
-                  <button type="button" onClick={() => setPwdGate(null)} className="flex-1 py-2 rounded-lg bg-slate-200 font-bold">Cancel</button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* Search Edit Modal */}
-          {editingLC && (
-            <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl p-4 w-full max-w-sm space-y-2.5 text-xs">
-                <h3 className="font-bold text-sm">Edit LC #{editingLC.lcNumber}</h3>
-                <input value={editingLC.beNo || ""} onChange={(e) => setEditingLC({ ...editingLC, beNo: e.target.value })} placeholder="B/E No" className="w-full px-3 py-2 border rounded-lg" />
-                <input value={editingLC.bank || ""} onChange={(e) => setEditingLC({ ...editingLC, bank: e.target.value })} placeholder="Bank" className="w-full px-3 py-2 border rounded-lg" />
-                <div className="flex gap-2">
-                  <button onClick={() => {
-                    if (state.role === "Admin") {
-                      setState((p) => ({ ...p, lcs: p.lcs.map((x) => (x.id === editingLC.id ? { ...x, beNo: editingLC.beNo, bank: editingLC.bank } : x)) }));
-                      logActivity("SEARCH_EDIT", editingLC.lcNumber, "Updated via Search edit");
-                    } else {
-                      setState((p) => ({ ...p, pendingLCs: [{ ...editingLC, submittedBy: state.username }, ...(p.pendingLCs || [])] }));
-                    }
-                    setEditingLC(null);
-                  }} className="flex-1 py-2 rounded-lg bg-blue-600 text-white font-bold">Save</button>
-                  <button onClick={() => setEditingLC(null)} className="flex-1 py-2 rounded-lg bg-slate-200 font-bold">Cancel</button>
-                </div>
+                <form onSubmit={handleAskAssistant} className="p-2.5 border-t border-slate-200 flex gap-2">
+                  <PlainInput value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Ask about any LC, B/E, or workflow..." />
+                  <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">Ask</button>
+                </form>
               </div>
             </div>
           )}
 
-          {/* Confirmed Costing Preview Modal */}
+          {/* Touch / Tap Audit History Modal */}
+          {auditTargetLC && (
+            <div className="no-print fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-2">
+              <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl p-4 space-y-3 max-h-[75vh] overflow-y-auto text-xs">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <div className="font-bold font-mono text-sm">Audit Trail: LC #{auditTargetLC}</div>
+                  <button type="button" onClick={() => setAuditTargetLC(null)} className="px-2 py-1 rounded-lg bg-slate-100 font-bold">✕</button>
+                </div>
+                {(() => {
+                  const rows = (state.activityHistory || []).filter((a) => a.lcNo === auditTargetLC);
+                  if (rows.length === 0) return <div className="text-slate-500 py-4 text-center">No audit events recorded for this LC yet.</div>;
+                  return rows.map((a) => (
+                    <div key={a.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                      <div className="flex justify-between font-bold">
+                        <span className="font-mono text-[10px] text-blue-700">{a.action}</span>
+                        <span className="font-mono text-[10px] text-slate-400">{a.timestamp}</span>
+                      </div>
+                      <div>{a.user} ({a.role})</div>
+                      <div className="text-[11px] text-slate-600">{a.summary}</div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            </div>
+          )}
+
+          {/* 30s Idle Auto-Logout Warning */}
+          {idleWarningSec !== null && (
+            <div className="no-print fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl max-w-xs w-full p-5 text-center space-y-3 shadow-2xl">
+                <div className="text-sm font-extrabold text-slate-900">Idle Session Warning</div>
+                <div className="text-xs text-slate-600">
+                  Logging out in <span className="font-mono font-bold text-rose-600">{idleWarningSec}s</span> due to inactivity.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { lastActivityRef.current = Date.now(); setIdleWarningSec(null); }}
+                  className="w-full py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                >
+                  Stay Signed In
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* A4 Print Preview Modal */}
           {previewLC && (
-            <div className="fixed inset-0 bg-slate-900/70 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl p-4 w-full max-w-sm space-y-2 text-xs relative overflow-hidden">
-                {state.watermark?.enabled && (
-                  <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center font-bold text-slate-500 text-xl" style={{ opacity: state.watermark.opacity || 0.08, transform: `rotate(${state.watermark.angle || -30}deg)` }}>
-                    {state.watermark.text}
+            <div className="fixed inset-0 bg-slate-900/75 overflow-y-auto p-3 z-50">
+              <div className="max-w-3xl mx-auto space-y-3">
+                <div className="no-print bg-white rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold">LC #{previewLC.lcNumber} ({printMode})</span>
+                  <div className="flex gap-1.5">
+                    <button type="button" onClick={() => setPrintOrientation(printOrientation === "portrait" ? "landscape" : "portrait")} className="px-2.5 py-1.5 rounded-lg bg-slate-100 font-bold">{printOrientation}</button>
+                    <button type="button" onClick={() => triggerPrint(printOrientation)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold">Print</button>
+                    <button type="button" onClick={() => setPreviewLC(null)} className="px-2.5 py-1.5 rounded-lg bg-slate-200 font-bold">Close</button>
                   </div>
-                )}
-                <h3 className="font-bold text-sm">Confirmed Costing Sheet</h3>
-                <div className="font-mono text-[11px]">LC: {previewLC.lcNumber} • Hash: {previewLC.confirmedCosting?.snapshotHash}</div>
-                <div className="font-mono">Total: ৳{fmtBDT(previewLC.confirmedCosting?.totalLandedCost)}</div>
-                <div className="font-mono">Cost/MT: ৳{fmtBDT(previewLC.confirmedCosting?.landedPerMT)}</div>
-                <div className="flex gap-2 pt-2">
-                  <button onClick={() => triggerPrint("portrait")} className="flex-1 py-2 rounded-lg bg-slate-900 text-white font-bold">Print</button>
-                  <button onClick={() => setPreviewLC(null)} className="flex-1 py-2 rounded-lg bg-slate-200 font-bold">Close</button>
+                </div>
+                <div className="print-page bg-white p-5 rounded-2xl text-xs space-y-2">
+                  <h3 className="text-base font-bold border-b pb-2">LC TRAKER — {printMode.toUpperCase()}</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div><b>LC No:</b> {previewLC.lcNumber}</div>
+                    <div><b>Date:</b> {previewLC.lcIssueDate}</div>
+                    <div><b>Party:</b> {previewLC.customerName}</div>
+                    <div><b>Bank:</b> {previewLC.bank}</div>
+                    <div><b>B/E No:</b> {previewLC.beNo || "-"}</div>
+                    <div><b>AIT:</b> ৳{fmtNum(previewLC.aitAmount || 0)}</div>
+                    <div><b>Total Cost:</b> ৳{fmtNum(previewLC.costingData?.totalLandedCost || 0)}</div>
+                    <div><b>Per MT:</b> ৳{fmtNum(previewLC.costingData?.landedPerMT || 0)}</div>
+                  </div>
                 </div>
               </div>
             </div>
